@@ -319,14 +319,13 @@ export default function AnalyticsTab({
                       className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 shadow-2xs"
                       style={{ backgroundColor: m.memberColor || '#3b82f6' }}
                     >
-                      {m.memberName.charAt(0).toUpperCase()}
+                      {(m.username || m.memberName).charAt(0).toUpperCase()}
                     </div>
-                    <div className="truncate">
-                      <div className="font-bold text-slate-900 text-sm truncate flex items-center gap-1.5">
-                        <span>{m.memberName}</span>
-                        {isMe && <span className="text-[11px] text-blue-600 font-bold">(You)</span>}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-400">@{m.username}</div>
+                    <div className="truncate flex items-center gap-1.5">
+                      <span className="font-bold font-mono text-slate-900 text-sm truncate">
+                        @{m.username || m.memberName}
+                      </span>
+                      {isMe && <span className="text-[11px] text-blue-600 font-bold shrink-0">(You)</span>}
                     </div>
                   </div>
 

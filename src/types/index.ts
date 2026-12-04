@@ -38,6 +38,7 @@ export interface Expense {
   title: string;
   amount: number;
   paidBy: string; // user profile UUID
+  poolId?: string | null; // optional pool UUID if paid from a trip pool
   splitBetween: string[]; // user profile UUIDs
   paymentMode: PaymentMode;
   remarks?: string;
@@ -45,6 +46,42 @@ export interface Expense {
   date: string;
   createdAt: string;
   createdBy: string;
+}
+
+export interface PoolContribution {
+  id: string;
+  poolId: string;
+  tripId: string;
+  contributorId: string;
+  amount: number;
+  paymentMode: PaymentMode;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface Pool {
+  id: string;
+  tripId: string;
+  name: string;
+  holderId: string;
+  createdBy: string;
+  createdAt: string;
+  contributions: PoolContribution[];
+}
+
+export interface PoolSummary {
+  poolId: string;
+  poolName: string;
+  holderId: string;
+  holderUsername: string;
+  totalDeposited: number;
+  totalSpent: number;
+  remainingBalance: number;
+  contributorTotals: {
+    memberId: string;
+    username: string;
+    amount: number;
+  }[];
 }
 
 export interface Concern {
@@ -80,6 +117,8 @@ export interface MemberBalance {
   username: string;
   memberColor: string;
   totalPaid: number;
+  poolDeposited: number;
+  poolCashHeld: number;
   totalShare: number;
   settlementsPaid: number;
   settlementsReceived: number;
@@ -100,6 +139,7 @@ export interface TripAnalytics {
   totalSpend: number;
   memberBalances: MemberBalance[];
   debts: SimplifiedDebt[];
+  poolSummaries: PoolSummary[];
   categoryBreakdown: {
     category: string;
     amount: number;

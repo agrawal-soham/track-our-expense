@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Trip, Expense, Member, Concern, UserProfile } from '@/types';
+import { Trip, Expense, Member, Concern, UserProfile, PoolSummary } from '@/types';
 import {
   Banknote,
   Smartphone,
@@ -11,13 +11,14 @@ import {
   CheckCircle2,
   Calendar,
   Sparkles,
-  AtSign,
+  Wallet,
 } from 'lucide-react';
 
 interface TimelineTabProps {
   trip: Trip;
   expenses: Expense[];
   concerns: Concern[];
+  pools?: PoolSummary[];
   currentUser: UserProfile;
   onOpenAddExpense: () => void;
   onOpenRaiseConcern: (expense: Expense) => void;
@@ -29,6 +30,7 @@ export default function TimelineTab({
   trip,
   expenses,
   concerns,
+  pools = [],
   currentUser,
   onOpenAddExpense,
   onOpenRaiseConcern,
@@ -40,6 +42,9 @@ export default function TimelineTab({
 
   const memberMap = new Map<string, Member>();
   trip.members.forEach((m) => memberMap.set(m.id, m));
+
+  const poolMap = new Map<string, PoolSummary>();
+  pools.forEach((p) => poolMap.set(p.poolId, p));
 
   const categories = ['All', ...Array.from(new Set(expenses.map((e) => e.category || 'General')))];
 
@@ -169,23 +174,34 @@ export default function TimelineTab({
                   {/* Who paid & Split with */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
                     {/* Paid by info */}
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold shrink-0"
-                        style={{ backgroundColor: payer?.color || '#3b82f6' }}
-                      >
-                        {payer?.name ? payer.name.charAt(0).toUpperCase() : '?'}
-                      </div>
-                      <span className="text-slate-600">
-                        Paid by{' '}
-                        <strong className="text-slate-900">
-                          {isPayerMe ? 'You' : payer?.name || 'Unknown'}
-                        </strong>{' '}
-                        <span className="text-blue-600 font-mono text-[11px]">
-                          @{payer?.username}
+                    {expense.poolId && poolMap.has(expense.poolId) ? (
+                      <div className="flex items-center gap-2">
+                        <div className="w-6 h-6 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                          <Wallet className="w-3.5 h-3.5" />
+                        </div>
+                        <span className="text-slate-600">
+                          From <strong className="text-indigo-700">{poolMap.get(expense.poolId)?.poolName}</strong>{' '}
+                          <span className="text-slate-400 font-mono text-[11px]">
+                            (@{poolMap.get(expense.poolId)?.holderUsername})
+                          </span>
                         </span>
-                      </span>
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <div
+                          className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold shrink-0"
+                          style={{ backgroundColor: payer?.color || '#3b82f6' }}
+                        >
+                          {(payer?.username || payer?.name || '?').charAt(0).toUpperCase()}
+                        </div>
+                        <span className="text-slate-600">
+                          Paid by{' '}
+                          <strong className={isPayerMe ? 'text-blue-600' : 'text-slate-900 font-mono'}>
+                            {isPayerMe ? 'You' : `@${payer?.username || payer?.name || 'unknown'}`}
+                          </strong>
+                        </span>
+                      </div>
+                    )}
 
                     {/* Split list avatars */}
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -198,11 +214,11 @@ export default function TimelineTab({
                           return (
                             <div
                               key={mId}
-                              title={`${m?.name || 'Member'} (@${m?.username || ''})`}
+                              title={`@${m?.username || m?.name || 'member'}`}
                               className="w-5 h-5 rounded-full ring-2 ring-white flex items-center justify-center text-white text-[9px] font-bold"
                               style={{ backgroundColor: m?.color || '#64748b' }}
                             >
-                              {m?.name ? m.name.charAt(0).toUpperCase() : '?'}
+                              {(m?.username || m?.name || '?').charAt(0).toUpperCase()}
                             </div>
                           );
                         })}

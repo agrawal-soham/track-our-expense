@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Trip, Member, Settlement, UserProfile } from '@/types';
 import {
   HandCoins,
@@ -14,10 +14,18 @@ import {
   Plus,
 } from 'lucide-react';
 
+interface QuickSettleDraft {
+  fromUser: string;
+  toUser: string;
+  amount: number;
+}
+
 interface SettlementsTabProps {
   trip: Trip;
   settlements: Settlement[];
   currentUser: UserProfile;
+  quickSettleDraft?: QuickSettleDraft | null;
+  onClearQuickSettle?: () => void;
   onRecordSettlement: (data: {
     fromUser: string;
     toUser: string;
@@ -32,16 +40,35 @@ export default function SettlementsTab({
   trip,
   settlements,
   currentUser,
+  quickSettleDraft,
+  onClearQuickSettle,
   onRecordSettlement,
   onUpdateStatus,
 }: SettlementsTabProps) {
   const [showForm, setShowForm] = useState(false);
-  const [toUser, setToUser] = useState('');
+  const [direction, setDirection] = useState<'paid' | 'received'>('paid');
+  const [otherUser, setOtherUser] = useState('');
   const [amount, setAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState<'cash' | 'online'>('online');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!quickSettleDraft) return;
+    if (quickSettleDraft.fromUser === currentUser.id) {
+      setDirection('paid');
+      setOtherUser(quickSettleDraft.toUser);
+      setAmount(String(quickSettleDraft.amount));
+      setShowForm(true);
+    } else if (quickSettleDraft.toUser === currentUser.id) {
+      setDirection('received');
+      setOtherUser(quickSettleDraft.fromUser);
+      setAmount(String(quickSettleDraft.amount));
+      setShowForm(true);
+    }
+    onClearQuickSettle?.();
+  }, [quickSettleDraft, currentUser.id, onClearQuickSettle]);
 
   const memberMap = new Map<string, Member>();
   trip.members.forEach((m) => memberMap.set(m.id, m));
@@ -57,25 +84,29 @@ export default function SettlementsTab({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const num = parseFloat(amount);
-    if (!toUser || isNaN(num) || num <= 0) {
-      alert('Please select a recipient and enter a valid payment amount.');
+    if (!otherUser || isNaN(num) || num <= 0) {
+      alert('Please select a member and enter a valid payment amount.');
       return;
     }
-    if (currentUser.id === toUser) {
-      alert('You cannot send a settlement to yourself.');
+    if (currentUser.id === otherUser) {
+      alert('You cannot record a settlement with yourself.');
       return;
     }
+
+    const fromUser = direction === 'paid' ? currentUser.id : otherUser;
+    const toUser = direction === 'paid' ? otherUser : currentUser.id;
 
     setSubmitting(true);
     try {
       await onRecordSettlement({
-        fromUser: currentUser.id,
+        fromUser,
         toUser,
         amount: num,
         paymentMode,
         notes,
       });
       setShowForm(false);
+      setOtherUser('');
       setAmount('');
       setNotes('');
     } finally {
@@ -123,44 +154,96 @@ export default function SettlementsTab({
           onSubmit={handleSubmit}
           className="bg-white rounded-2xl border-2 border-blue-500/30 p-5 shadow-lg space-y-4 animate-in fade-in zoom-in-95"
         >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
             <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
               <HandCoins className="w-5 h-5 text-blue-600" /> Record Direct Settlement Payment
             </h3>
-            <span className="text-xs text-slate-400">Recipient must approve</span>
+            <span className="text-xs text-slate-400">
+              {direction === 'paid' ? 'Recipient must approve' : 'Confirmed immediately as recipient'}
+            </span>
+          </div>
+
+          {/* Direction Switcher */}
+          <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setDirection('paid')}
+              className={`py-2 px-3 rounded-lg text-xs font-bold transition ${
+                direction === 'paid'
+                  ? 'bg-white text-blue-700 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              I Paid Someone
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirection('received')}
+              className={`py-2 px-3 rounded-lg text-xs font-bold transition ${
+                direction === 'received'
+                  ? 'bg-white text-emerald-700 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-800'
+              }`}
+            >
+              Someone Paid Me
+            </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Who Paid (Locked to Current User) */}
+            {/* Sender */}
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Who Paid? (Sender)
+                Who Paid? (Sender) {direction === 'received' && '*'}
               </label>
-              <div className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-bold truncate">
-                {currentUser.full_name} <span className="text-blue-600 font-mono text-xs">(@{currentUser.username})</span>
-              </div>
+              {direction === 'paid' ? (
+                <div className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-bold font-mono truncate">
+                  @{currentUser.username} <span className="font-sans text-xs text-blue-600 font-semibold">(You)</span>
+                </div>
+              ) : (
+                <select
+                  value={otherUser}
+                  onChange={(e) => setOtherUser(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  required
+                >
+                  <option value="">Select sender...</option>
+                  {trip.members
+                    .filter((m) => m.id !== currentUser.id)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        @{m.username || m.name}
+                      </option>
+                    ))}
+                </select>
+              )}
             </div>
 
-            {/* Who Received */}
+            {/* Recipient */}
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Paid To? (Recipient) *
+                Paid To? (Recipient) {direction === 'paid' && '*'}
               </label>
-              <select
-                value={toUser}
-                onChange={(e) => setToUser(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-                required
-              >
-                <option value="">Select recipient...</option>
-                {trip.members
-                  .filter((m) => m.id !== currentUser.id)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} (@{m.username})
-                    </option>
-                  ))}
-              </select>
+              {direction === 'received' ? (
+                <div className="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-bold font-mono truncate">
+                  @{currentUser.username} <span className="font-sans text-xs text-blue-600 font-semibold">(You)</span>
+                </div>
+              ) : (
+                <select
+                  value={otherUser}
+                  onChange={(e) => setOtherUser(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  required
+                >
+                  <option value="">Select recipient...</option>
+                  {trip.members
+                    .filter((m) => m.id !== currentUser.id)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        @{m.username || m.name}
+                      </option>
+                    ))}
+                </select>
+              )}
             </div>
           </div>
 
@@ -240,7 +323,11 @@ export default function SettlementsTab({
               disabled={submitting}
               className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2 rounded-xl text-xs shadow-md shadow-blue-500/20 active:scale-95 transition"
             >
-              {submitting ? 'Submitting...' : 'Send for Approval'}
+              {submitting
+                ? 'Submitting...'
+                : direction === 'paid'
+                ? 'Send for Approval'
+                : 'Confirm & Record Receipt'}
             </button>
           </div>
         </form>
@@ -274,9 +361,8 @@ export default function SettlementsTab({
                   className="bg-white rounded-xl p-4 border border-amber-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div>
-                    <div className="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
-                      <span>{sender?.name || 'Friend'}</span>
-                      <span className="font-mono text-blue-600 text-xs">@{sender?.username}</span>
+                    <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-blue-600">@{sender?.username || sender?.name || 'friend'}</span>
                       <span>paid you</span>
                       <span className="text-lg font-black text-emerald-600">
                         {trip.currency}{s.amount.toLocaleString()}
@@ -336,11 +422,21 @@ export default function SettlementsTab({
                 <div key={s.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                   <div>
                     <div className="font-semibold text-slate-800 flex items-center gap-1.5 flex-wrap">
-                      <span>{isSenderMe ? <strong className="text-blue-600">You</strong> : sender?.name}</span>
-                      <span className="font-mono text-slate-400 text-[10px]">@{sender?.username}</span>
+                      <span>
+                        {isSenderMe ? (
+                          <strong className="text-blue-600">You</strong>
+                        ) : (
+                          <span className="font-mono">@{sender?.username || sender?.name}</span>
+                        )}
+                      </span>
                       <ArrowRight className="w-3 h-3 text-slate-400" />
-                      <span>{isRecipientMe ? <strong className="text-blue-600">You</strong> : recipient?.name}</span>
-                      <span className="font-mono text-slate-400 text-[10px]">@{recipient?.username}</span>
+                      <span>
+                        {isRecipientMe ? (
+                          <strong className="text-blue-600">You</strong>
+                        ) : (
+                          <span className="font-mono">@{recipient?.username || recipient?.name}</span>
+                        )}
+                      </span>
                       <span className="font-bold text-slate-900 ml-1">
                         {trip.currency}{s.amount.toLocaleString()}
                       </span>
@@ -388,11 +484,9 @@ export default function SettlementsTab({
                 >
                   <div>
                     <div className="font-semibold text-slate-800 flex items-center gap-1.5 flex-wrap">
-                      <span>{sender?.name}</span>
-                      <span className="text-slate-400 font-mono text-[10px]">@{sender?.username}</span>
+                      <span className="font-mono">@{sender?.username || sender?.name}</span>
                       <ArrowRight className="w-3 h-3 text-slate-400" />
-                      <span>{recipient?.name}</span>
-                      <span className="text-slate-400 font-mono text-[10px]">@{recipient?.username}</span>
+                      <span className="font-mono">@{recipient?.username || recipient?.name}</span>
                       <span className="font-black text-slate-900 ml-1">
                         {trip.currency}{s.amount.toLocaleString()}
                       </span>

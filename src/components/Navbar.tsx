@@ -77,6 +77,11 @@ export default function Navbar({
                         CODE: {trip.code}
                       </span>
                       <span>• {trip.members.length} members</span>
+                      {trip.createdBy === currentUser.id && (
+                        <span className="text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded">
+                          Host
+                        </span>
+                      )}
                       {trip.status === 'paused' && (
                         <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded">
                           PAUSED

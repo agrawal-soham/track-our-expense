@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Trip, Expense, Member, Concern, Settlement, TripAnalytics } from '@/types';
+import { Trip, Expense, Member, Concern, Settlement, TripAnalytics, PoolSummary } from '@/types';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import AuthScreen from '@/components/AuthScreen';
 import Navbar from '@/components/Navbar';
@@ -14,6 +14,7 @@ import RaiseConcernModal from '@/components/RaiseConcernModal';
 import CreateTripModal from '@/components/CreateTripModal';
 import AddMemberModal from '@/components/AddMemberModal';
 import AdminModal from '@/components/AdminModal';
+import PoolModal from '@/components/PoolModal';
 import {
   Receipt,
   Scale,
@@ -37,6 +38,11 @@ function MainApp() {
 
   const [activeTab, setActiveTab] = useState<'timeline' | 'balances' | 'settlements' | 'analytics'>('timeline');
   const [loadingTrip, setLoadingTrip] = useState(false);
+  const [quickSettleDraft, setQuickSettleDraft] = useState<{
+    fromUser: string;
+    toUser: string;
+    amount: number;
+  } | null>(null);
 
   // Modals state
   const [showAddExpense, setShowAddExpense] = useState(false);
@@ -45,6 +51,8 @@ function MainApp() {
   const [showCreateTrip, setShowCreateTrip] = useState(false);
   const [showAddMember, setShowAddMember] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showPoolModal, setShowPoolModal] = useState(false);
+  const [targetPoolForDeposit, setTargetPoolForDeposit] = useState<PoolSummary | null>(null);
 
   // Fetch all trips for currently authenticated user
   const fetchMyTrips = useCallback(async (userId: string) => {
@@ -79,6 +87,10 @@ function MainApp() {
     } finally {
       setLoadingTrip(false);
     }
+  }, []);
+
+  const clearQuickSettleDraft = useCallback(() => {
+    setQuickSettleDraft(null);
   }, []);
 
   // Initial load when user logs in
@@ -138,6 +150,7 @@ function MainApp() {
     title: string;
     amount: number;
     paidBy: string;
+    poolId?: string | null;
     splitBetween: string[];
     paymentMode: 'cash' | 'online';
     remarks?: string;
@@ -215,7 +228,10 @@ function MainApp() {
     const res = await fetch(`/api/trips/${activeTrip.id}/settlements`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settlementData),
+      body: JSON.stringify({
+        ...settlementData,
+        initiatedBy: profile.id,
+      }),
     });
     if (!res.ok) throw new Error('Failed to record settlement');
     await fetchTripDetails(activeTrip.id);
@@ -277,8 +293,88 @@ function MainApp() {
     await fetchTripDetails(activeTrip.id);
   };
 
+  // Remove member (Trip Hoster only)
+  const handleRemoveMember = async (memberId: string) => {
+    if (!activeTrip) return;
+    const res = await fetch(
+      `/api/trips/${activeTrip.id}/members/${memberId}?requesterId=${profile.id}`,
+      { method: 'DELETE' }
+    );
+    if (!res.ok) {
+      const data = await res.json();
+      alert(data.error || 'Failed to remove member');
+      return;
+    }
+    await fetchTripDetails(activeTrip.id);
+  };
+
+  // Create Trip Pool
+  const handleCreatePool = async (data: {
+    name: string;
+    holderId: string;
+    contributions: {
+      contributorId: string;
+      amount: number;
+      paymentMode: 'cash' | 'online';
+    }[];
+  }) => {
+    if (!activeTrip) return;
+    const res = await fetch(`/api/trips/${activeTrip.id}/pools`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...data,
+        createdBy: profile.id,
+      }),
+    });
+    if (!res.ok) {
+      const errData = await res.json();
+      throw new Error(errData.error || 'Failed to create pool');
+    }
+    await fetchTripDetails(activeTrip.id);
+  };
+
+  // Add deposit to existing pool
+  const handleAddPoolDeposit = async (
+    poolId: string,
+    data: {
+      contributorId: string;
+      amount: number;
+      paymentMode: 'cash' | 'online';
+      notes?: string;
+    }
+  ) => {
+    if (!activeTrip) return;
+    const res = await fetch(`/api/trips/${activeTrip.id}/pools/${poolId}/contributions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const errData = await res.json();
+      throw new Error(errData.error || 'Failed to add deposit');
+    }
+    await fetchTripDetails(activeTrip.id);
+  };
+
+  // Delete empty pool
+  const handleDeletePool = async (poolId: string) => {
+    if (!activeTrip) return;
+    if (!confirm('Delete this empty pool?')) return;
+    const res = await fetch(`/api/trips/${activeTrip.id}/pools/${poolId}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) {
+      const errData = await res.json();
+      alert(errData.error || 'Failed to delete pool');
+      return;
+    }
+    await fetchTripDetails(activeTrip.id);
+  };
+
   // Quick Settle from Balances tab
   const handleQuickSettle = (fromId: string, toId: string, amount: number) => {
+    setQuickSettleDraft({ fromUser: fromId, toUser: toId, amount });
     setActiveTab('settlements');
   };
 
@@ -407,6 +503,7 @@ function MainApp() {
                 trip={activeTrip}
                 expenses={expenses}
                 concerns={concerns}
+                pools={analytics?.poolSummaries || []}
                 currentUser={profile}
                 onOpenAddExpense={() => setShowAddExpense(true)}
                 onOpenRaiseConcern={(exp) => {
@@ -423,8 +520,18 @@ function MainApp() {
                 trip={activeTrip}
                 memberBalances={analytics.memberBalances}
                 debts={analytics.debts}
+                poolSummaries={analytics.poolSummaries || []}
                 currentUser={profile}
                 onQuickSettle={handleQuickSettle}
+                onOpenCreatePool={() => {
+                  setTargetPoolForDeposit(null);
+                  setShowPoolModal(true);
+                }}
+                onOpenAddDeposit={(pool) => {
+                  setTargetPoolForDeposit(pool);
+                  setShowPoolModal(true);
+                }}
+                onDeletePool={handleDeletePool}
               />
             )}
 
@@ -433,6 +540,8 @@ function MainApp() {
                 trip={activeTrip}
                 settlements={settlements}
                 currentUser={profile}
+                quickSettleDraft={quickSettleDraft}
+                onClearQuickSettle={clearQuickSettleDraft}
                 onRecordSettlement={handleRecordSettlement}
                 onUpdateStatus={handleUpdateSettlementStatus}
               />
@@ -469,6 +578,7 @@ function MainApp() {
           <AddExpenseModal
             trip={activeTrip}
             currentUser={profile}
+            pools={analytics?.poolSummaries || []}
             isOpen={showAddExpense}
             onClose={() => setShowAddExpense(false)}
             onAddExpense={handleAddExpense}
@@ -488,9 +598,24 @@ function MainApp() {
 
           <AddMemberModal
             trip={activeTrip}
+            currentUser={profile}
             isOpen={showAddMember}
             onClose={() => setShowAddMember(false)}
             onAddMember={handleAddMember}
+            onRemoveMember={handleRemoveMember}
+          />
+
+          <PoolModal
+            trip={activeTrip}
+            currentUser={profile}
+            isOpen={showPoolModal}
+            targetPool={targetPoolForDeposit}
+            onClose={() => {
+              setShowPoolModal(false);
+              setTargetPoolForDeposit(null);
+            }}
+            onCreatePool={handleCreatePool}
+            onAddDeposit={handleAddPoolDeposit}
           />
         </>
       )}

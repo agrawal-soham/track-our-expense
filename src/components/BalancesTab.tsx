@@ -1,23 +1,41 @@
 'use client';
 
 import React from 'react';
-import { Trip, MemberBalance, SimplifiedDebt, UserProfile } from '@/types';
-import { ArrowRight, CheckCircle2, TrendingUp, TrendingDown, Scale, HandCoins } from 'lucide-react';
+import { Trip, MemberBalance, SimplifiedDebt, UserProfile, PoolSummary } from '@/types';
+import {
+  ArrowRight,
+  CheckCircle2,
+  TrendingUp,
+  TrendingDown,
+  Scale,
+  HandCoins,
+  Wallet,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 
 interface BalancesTabProps {
   trip: Trip;
   memberBalances: MemberBalance[];
   debts: SimplifiedDebt[];
+  poolSummaries?: PoolSummary[];
   currentUser: UserProfile;
   onQuickSettle: (fromId: string, toId: string, amount: number) => void;
+  onOpenCreatePool?: () => void;
+  onOpenAddDeposit?: (pool: PoolSummary) => void;
+  onDeletePool?: (poolId: string) => Promise<void>;
 }
 
 export default function BalancesTab({
   trip,
   memberBalances,
   debts,
+  poolSummaries = [],
   currentUser,
   onQuickSettle,
+  onOpenCreatePool,
+  onOpenAddDeposit,
+  onDeletePool,
 }: BalancesTabProps) {
   // Find current logged-in user's balance
   const myBalance = memberBalances.find((b) => b.memberId === currentUser.id);
@@ -72,6 +90,136 @@ export default function BalancesTab({
         </div>
       )}
 
+      {/* Trip Pools (Shared Cash / Wallet held by a Pool Holder) */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+              <Wallet className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 text-base">Trip Pools</h3>
+              <p className="text-xs text-slate-500">
+                Pooled money held by one person to spend for the group
+              </p>
+            </div>
+          </div>
+
+          {onOpenCreatePool && (
+            <button
+              onClick={onOpenCreatePool}
+              className="inline-flex items-center gap-1 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl transition whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" /> New Pool
+            </button>
+          )}
+        </div>
+
+        {poolSummaries.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">
+            No active pools. Tap <strong>+ New Pool</strong> if friends gave cash/UPI to one person to hold and spend.
+          </p>
+        ) : (
+          <div className="space-y-3 mt-3">
+            {poolSummaries.map((pool) => {
+              const isHolderMe = pool.holderId === currentUser.id;
+              const spentPct =
+                pool.totalDeposited > 0
+                  ? Math.min(100, Math.round((pool.totalSpent / pool.totalDeposited) * 100))
+                  : 0;
+
+              return (
+                <div
+                  key={pool.poolId}
+                  className="p-4 rounded-2xl border border-slate-200/90 bg-slate-50/70 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
+                        <span>{pool.poolName}</span>
+                        <span className="text-[11px] font-medium text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-full">
+                          Holder:{' '}
+                          <strong className={isHolderMe ? 'text-blue-600' : 'font-mono text-slate-900'}>
+                            {isHolderMe ? 'You' : `@${pool.holderUsername}`}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Spent {trip.currency}{pool.totalSpent.toLocaleString()} of {trip.currency}{pool.totalDeposited.toLocaleString()}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div
+                        className={`text-base font-black ${
+                          pool.remainingBalance > 0
+                            ? 'text-emerald-600'
+                            : pool.remainingBalance < 0
+                            ? 'text-rose-600'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {trip.currency}{pool.remainingBalance.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-400 uppercase">
+                        {pool.remainingBalance >= 0 ? 'Pool Left' : 'Holder Overspent'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Pool usage progress bar */}
+                  <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                    <div
+                      className={`h-1.5 rounded-full transition-all ${
+                        pool.remainingBalance < 0 ? 'bg-rose-500' : 'bg-blue-600'
+                      }`}
+                      style={{ width: `${spentPct}%` }}
+                    />
+                  </div>
+
+                  {/* Contributors + Actions */}
+                  <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                    <div className="flex flex-wrap gap-1.5">
+                      {pool.contributorTotals.map((c) => (
+                        <span
+                          key={c.memberId}
+                          className="text-[11px] bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded-lg font-mono"
+                        >
+                          {c.memberId === currentUser.id ? 'You' : `@${c.username}`}:{' '}
+                          <strong className="font-sans text-slate-900">
+                            {trip.currency}{c.amount.toLocaleString()}
+                          </strong>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onOpenAddDeposit && (
+                        <button
+                          onClick={() => onOpenAddDeposit(pool)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:bg-blue-50 bg-white border border-blue-200 px-2.5 py-1 rounded-lg transition"
+                        >
+                          <Plus className="w-3 h-3" /> Deposit
+                        </button>
+                      )}
+                      {onDeletePool && pool.totalSpent === 0 && (
+                        <button
+                          onClick={() => onDeletePool(pool.poolId)}
+                          title="Delete empty pool"
+                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Suggested Settlements (Smart Debt Minimization) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
         <div className="flex items-center justify-between gap-2 mb-4">
@@ -87,7 +235,7 @@ export default function BalancesTab({
             </div>
           </div>
 
-          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 whitespace-nowrap shrink-0">
             {debts.length} {debts.length === 1 ? 'transfer' : 'transfers'}
           </span>
         </div>
@@ -103,16 +251,20 @@ export default function BalancesTab({
             {debts.map((debt, idx) => {
               const isSenderMe = currentUser.id === debt.fromMemberId;
               const isRecipientMe = currentUser.id === debt.toMemberId;
+              const isInvolved = isSenderMe || isRecipientMe;
 
               return (
                 <div
                   key={idx}
                   className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-bold text-slate-900 text-sm">
-                      {isSenderMe ? <span className="text-blue-600">You</span> : debt.fromMemberName}
-                      <span className="font-mono text-slate-400 text-xs font-normal ml-1">@{debt.fromUsername}</span>
+                      {isSenderMe ? (
+                        <span className="text-blue-600">You</span>
+                      ) : (
+                        <span className="font-mono">@{debt.fromUsername || debt.fromMemberName}</span>
+                      )}
                     </span>
 
                     <div className="flex items-center gap-1 text-slate-400">
@@ -121,8 +273,11 @@ export default function BalancesTab({
                     </div>
 
                     <span className="font-bold text-slate-900 text-sm">
-                      {isRecipientMe ? <span className="text-blue-600">You</span> : debt.toMemberName}
-                      <span className="font-mono text-slate-400 text-xs font-normal ml-1">@{debt.toUsername}</span>
+                      {isRecipientMe ? (
+                        <span className="text-blue-600">You</span>
+                      ) : (
+                        <span className="font-mono">@{debt.toUsername || debt.toMemberName}</span>
+                      )}
                     </span>
                   </div>
 
@@ -131,17 +286,19 @@ export default function BalancesTab({
                       {trip.currency}{debt.amount.toLocaleString()}
                     </span>
 
-                    <button
-                      onClick={() => onQuickSettle(debt.fromMemberId, debt.toMemberId, debt.amount)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl transition ${
-                        isSenderMe
-                          ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                      }`}
-                    >
-                      <HandCoins className="w-3.5 h-3.5" />
-                      <span>{isSenderMe ? 'Pay Now' : 'Record Pay'}</span>
-                    </button>
+                    {isInvolved && (
+                      <button
+                        onClick={() => onQuickSettle(debt.fromMemberId, debt.toMemberId, debt.amount)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl transition ${
+                          isSenderMe
+                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <HandCoins className="w-3.5 h-3.5" />
+                        <span>{isSenderMe ? 'Pay Now' : 'Record Pay'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -174,13 +331,13 @@ export default function BalancesTab({
                       className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
                       style={{ backgroundColor: m.memberColor || '#3b82f6' }}
                     >
-                      {m.memberName.charAt(0).toUpperCase()}
+                      {(m.username || m.memberName).charAt(0).toUpperCase()}
                     </div>
-                    <div>
-                      <span className="font-bold text-slate-900 text-sm">
-                        {m.memberName} {isMe && <span className="text-blue-600 text-xs font-semibold">(You)</span>}
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold font-mono text-slate-900 text-sm">
+                        @{m.username || m.memberName}
                       </span>
-                      <span className="text-xs font-mono text-blue-600 ml-1.5">@{m.username}</span>
+                      {isMe && <span className="text-blue-600 text-xs font-semibold">(You)</span>}
                     </div>
                   </div>
 
@@ -215,6 +372,13 @@ export default function BalancesTab({
                     Settlements received: <strong className="text-slate-700">{trip.currency}{m.settlementsReceived.toLocaleString()}</strong>
                   </div>
                 </div>
+                {Math.abs(m.poolCashHeld) > 0.01 && (
+                  <div className="mt-2 text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200/70 rounded-lg px-2.5 py-1 inline-block font-medium">
+                    {m.poolCashHeld > 0
+                      ? `Holding ${trip.currency}${m.poolCashHeld.toLocaleString()} unspent pool balance`
+                      : `Covered ${trip.currency}${Math.abs(m.poolCashHeld).toLocaleString()} pool overspend`}
+                  </div>
+                )}
               </div>
             );
           })}

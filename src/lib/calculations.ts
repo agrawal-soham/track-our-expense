@@ -1,4 +1,13 @@
-import { Expense, Member, Settlement, MemberBalance, SimplifiedDebt, TripAnalytics } from '@/types';
+import {
+  Expense,
+  Member,
+  Settlement,
+  MemberBalance,
+  SimplifiedDebt,
+  TripAnalytics,
+  Pool,
+  PoolSummary,
+} from '@/types';
 
 /**
  * Rounds a number to 2 decimal places to avoid floating point anomalies
@@ -8,36 +17,59 @@ export function round2(num: number): number {
 }
 
 /**
- * Calculates net balance and full breakdown for all members in a trip
+ * Calculates net balance and full breakdown for all members in a trip,
+ * including Trip Pools / Kitty held by designated pool holders.
  */
 export function calculateBalances(
   members: Member[],
   expenses: Expense[],
-  settlements: Settlement[]
-): { memberBalances: MemberBalance[]; debts: SimplifiedDebt[]; totalSpend: number } {
+  settlements: Settlement[],
+  pools: Pool[] = []
+): {
+  memberBalances: MemberBalance[];
+  debts: SimplifiedDebt[];
+  totalSpend: number;
+  poolSummaries: PoolSummary[];
+} {
   const memberMap = new Map<string, Member>();
   members.forEach((m) => memberMap.set(m.id, m));
 
-  const totalPaidMap = new Map<string, number>();
+  const poolMap = new Map<string, Pool>();
+  pools.forEach((p) => poolMap.set(p.id, p));
+
+  const directPaidMap = new Map<string, number>();
+  const poolDepositedMap = new Map<string, number>();
+  const poolCashHeldMap = new Map<string, number>();
   const totalShareMap = new Map<string, number>();
   const settlementsPaidMap = new Map<string, number>();
   const settlementsReceivedMap = new Map<string, number>();
+  const poolSpentMap = new Map<string, number>();
 
   // Initialize maps for all members
   members.forEach((m) => {
-    totalPaidMap.set(m.id, 0);
+    directPaidMap.set(m.id, 0);
+    poolDepositedMap.set(m.id, 0);
+    poolCashHeldMap.set(m.id, 0);
     totalShareMap.set(m.id, 0);
     settlementsPaidMap.set(m.id, 0);
     settlementsReceivedMap.set(m.id, 0);
   });
+
+  pools.forEach((p) => poolSpentMap.set(p.id, 0));
 
   let totalSpend = 0;
 
   // Process all expenses
   expenses.forEach((exp) => {
     totalSpend += exp.amount;
-    const currentPaid = totalPaidMap.get(exp.paidBy) || 0;
-    totalPaidMap.set(exp.paidBy, currentPaid + exp.amount);
+
+    // If paid from a valid pool, track against poolSpentMap; otherwise personal directPaidMap
+    if (exp.poolId && poolMap.has(exp.poolId)) {
+      poolSpentMap.set(exp.poolId, (poolSpentMap.get(exp.poolId) || 0) + exp.amount);
+    } else {
+      const currentPaid = directPaidMap.get(exp.paidBy) || 0;
+      directPaidMap.set(exp.paidBy, currentPaid + exp.amount);
+    }
 
     const splitCount = exp.splitBetween.length;
     if (splitCount > 0) {
@@ -47,6 +79,47 @@ export function calculateBalances(
         totalShareMap.set(memberId, currentShare + perPersonShare);
       });
     }
+  });
+
+  // Process Pools & Pool Contributions
+  const poolSummaries: PoolSummary[] = pools.map((p) => {
+    let totalDeposited = 0;
+    const contributorMap = new Map<string, number>();
+
+    (p.contributions || []).forEach((c) => {
+      totalDeposited += c.amount;
+      poolDepositedMap.set(c.contributorId, (poolDepositedMap.get(c.contributorId) || 0) + c.amount);
+      contributorMap.set(c.contributorId, (contributorMap.get(c.contributorId) || 0) + c.amount);
+    });
+
+    const totalSpent = round2(poolSpentMap.get(p.id) || 0);
+    const remainingBalance = round2(totalDeposited - totalSpent);
+
+    // Holder holds the net unspent pool cash (if negative, holder covered overspend personally)
+    poolCashHeldMap.set(p.holderId, (poolCashHeldMap.get(p.holderId) || 0) + remainingBalance);
+
+    const holder = memberMap.get(p.holderId);
+    const contributorTotals = Array.from(contributorMap.entries())
+      .map(([memberId, amount]) => {
+        const m = memberMap.get(memberId);
+        return {
+          memberId,
+          username: m?.username || m?.name || 'user',
+          amount: round2(amount),
+        };
+      })
+      .sort((a, b) => b.amount - a.amount);
+
+    return {
+      poolId: p.id,
+      poolName: p.name,
+      holderId: p.holderId,
+      holderUsername: holder?.username || holder?.name || 'holder',
+      totalDeposited: round2(totalDeposited),
+      totalSpent,
+      remainingBalance,
+      contributorTotals,
+    };
   });
 
   // Process settlements (only APPROVED settlements alter balances)
@@ -62,19 +135,24 @@ export function calculateBalances(
 
   // Calculate net balances for each member
   const memberBalances: MemberBalance[] = members.map((m) => {
-    const paid = round2(totalPaidMap.get(m.id) || 0);
+    const directPaid = round2(directPaidMap.get(m.id) || 0);
+    const poolDeposited = round2(poolDepositedMap.get(m.id) || 0);
+    const totalPaid = round2(directPaid + poolDeposited);
+    const poolCashHeld = round2(poolCashHeldMap.get(m.id) || 0);
     const share = round2(totalShareMap.get(m.id) || 0);
     const sPaid = round2(settlementsPaidMap.get(m.id) || 0);
     const sReceived = round2(settlementsReceivedMap.get(m.id) || 0);
 
-    const netBalance = round2((paid - share) + (sPaid - sReceived));
+    const netBalance = round2((totalPaid - share) + (sPaid - sReceived) - poolCashHeld);
 
     return {
       memberId: m.id,
       memberName: m.name,
       username: m.username || m.name,
       memberColor: m.color || '#3b82f6',
-      totalPaid: paid,
+      totalPaid,
+      poolDeposited,
+      poolCashHeld,
       totalShare: share,
       settlementsPaid: sPaid,
       settlementsReceived: sReceived,
@@ -89,6 +167,7 @@ export function calculateBalances(
     memberBalances,
     debts,
     totalSpend: round2(totalSpend),
+    poolSummaries,
   };
 }
 
@@ -159,12 +238,14 @@ function simplifyDebts(
 export function calculateAnalytics(
   members: Member[],
   expenses: Expense[],
-  settlements: Settlement[]
+  settlements: Settlement[],
+  pools: Pool[] = []
 ): TripAnalytics {
-  const { memberBalances, debts, totalSpend } = calculateBalances(
+  const { memberBalances, debts, totalSpend, poolSummaries } = calculateBalances(
     members,
     expenses,
-    settlements
+    settlements,
+    pools
   );
 
   const categoryMap = new Map<string, number>();
@@ -205,6 +286,7 @@ export function calculateAnalytics(
     totalSpend,
     memberBalances,
     debts,
+    poolSummaries,
     categoryBreakdown,
     paymentModeBreakdown: {
       cash: round2(cashTotal),

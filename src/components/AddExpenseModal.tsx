@@ -1,18 +1,20 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Trip, UserProfile } from '@/types';
+import { Trip, UserProfile, PoolSummary } from '@/types';
 import { X, Banknote, Smartphone, Check } from 'lucide-react';
 
 interface AddExpenseModalProps {
   trip: Trip;
   currentUser: UserProfile;
+  pools?: PoolSummary[];
   isOpen: boolean;
   onClose: () => void;
   onAddExpense: (data: {
     title: string;
     amount: number;
     paidBy: string;
+    poolId?: string | null;
     splitBetween: string[];
     paymentMode: 'cash' | 'online';
     remarks?: string;
@@ -34,6 +36,7 @@ const CATEGORIES = [
 export default function AddExpenseModal({
   trip,
   currentUser,
+  pools = [],
   isOpen,
   onClose,
   onAddExpense,
@@ -41,7 +44,7 @@ export default function AddExpenseModal({
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0]);
-  const [paidBy, setPaidBy] = useState(currentUser.id);
+  const [paidSelection, setPaidSelection] = useState<string>(currentUser.id);
   const [splitBetween, setSplitBetween] = useState<string[]>(trip.members.map((m) => m.id));
   const [paymentMode, setPaymentMode] = useState<'cash' | 'online'>('online');
   const [remarks, setRemarks] = useState('');
@@ -49,6 +52,11 @@ export default function AddExpenseModal({
   const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) return null;
+
+  const isPoolSelected = paidSelection.startsWith('pool:');
+  const selectedPoolId = isPoolSelected ? paidSelection.replace('pool:', '') : null;
+  const selectedPool = selectedPoolId ? pools.find((p) => p.poolId === selectedPoolId) : null;
+  const paidBy = selectedPool ? selectedPool.holderId : paidSelection;
 
   const numAmount = parseFloat(amount) || 0;
   const splitCount = splitBetween.length;
@@ -82,6 +90,7 @@ export default function AddExpenseModal({
         title: title.trim(),
         amount: numAmount,
         paidBy,
+        poolId: selectedPoolId,
         splitBetween,
         paymentMode,
         remarks: remarks.trim(),
@@ -92,6 +101,7 @@ export default function AddExpenseModal({
       setTitle('');
       setAmount('');
       setRemarks('');
+      setPaidSelection(currentUser.id);
       setSplitBetween(trip.members.map((m) => m.id));
     } finally {
       setSubmitting(false);
@@ -197,16 +207,32 @@ export default function AddExpenseModal({
                 Who Paid? *
               </label>
               <select
-                value={paidBy}
-                onChange={(e) => setPaidBy(e.target.value)}
+                value={paidSelection}
+                onChange={(e) => setPaidSelection(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {trip.members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} (@{m.username}) {m.id === currentUser.id ? '(You)' : ''}
-                  </option>
-                ))}
+                {pools.length > 0 && (
+                  <optgroup label="Trip Pools">
+                    {pools.map((p) => (
+                      <option key={p.poolId} value={`pool:${p.poolId}`}>
+                        Pool: {p.poolName} ({trip.currency}{p.remainingBalance.toLocaleString()} left • @{p.holderUsername})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Members">
+                  {trip.members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      @{m.username || m.name}{m.id === currentUser.id ? ' (You)' : ''}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
+              {selectedPool && numAmount > selectedPool.remainingBalance && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  Pool has {trip.currency}{Math.max(0, selectedPool.remainingBalance).toLocaleString()} left; extra will be credited to @{selectedPool.holderUsername}.
+                </p>
+              )}
             </div>
 
             <div>
@@ -283,12 +309,11 @@ export default function AddExpenseModal({
                       className="w-4 h-4 rounded-full flex items-center justify-center text-white text-[9px] font-bold shrink-0"
                       style={{ backgroundColor: m.color || '#3b82f6' }}
                     >
-                      {isSelected ? <Check className="w-2.5 h-2.5" /> : m.name.charAt(0)}
+                      {isSelected ? <Check className="w-2.5 h-2.5" /> : (m.username || m.name).charAt(0).toUpperCase()}
                     </div>
-                    <div className="truncate">
-                      <div className="truncate">{m.name}</div>
-                      <div className="text-[10px] text-blue-600 font-mono font-normal">@{m.username}</div>
-                    </div>
+                    <span className="truncate font-mono text-xs">
+                      @{m.username || m.name}
+                    </span>
                   </button>
                 );
               })}

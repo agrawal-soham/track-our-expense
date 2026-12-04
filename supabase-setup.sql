@@ -146,9 +146,44 @@ CREATE TABLE IF NOT EXISTS public.settlements (
 ALTER TABLE public.settlements ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Settlements viewable by trip members" ON public.settlements FOR ALL USING (true);
 
+-- 7. POOLS TABLE (Trip Cash / UPI Pools held by a Pool Holder)
+CREATE TABLE IF NOT EXISTS public.pools (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  trip_id UUID REFERENCES public.trips(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  holder_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_by UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.pools ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Pools viewable by trip members" ON public.pools FOR ALL USING (true);
+
+-- 8. POOL CONTRIBUTIONS TABLE (Deposits into a pool)
+CREATE TABLE IF NOT EXISTS public.pool_contributions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  pool_id UUID REFERENCES public.pools(id) ON DELETE CASCADE,
+  trip_id UUID REFERENCES public.trips(id) ON DELETE CASCADE,
+  contributor_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  amount NUMERIC(10, 2) NOT NULL,
+  payment_mode TEXT CHECK (payment_mode IN ('cash', 'online')) DEFAULT 'cash',
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.pool_contributions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Pool contributions viewable by trip members" ON public.pool_contributions FOR ALL USING (true);
+
+-- Optional pool_id on expenses when paid out of a Trip Pool
+ALTER TABLE public.expenses
+  ADD COLUMN IF NOT EXISTS pool_id UUID REFERENCES public.pools(id) ON DELETE SET NULL;
+
 -- Indexes for maximum query performance
 CREATE INDEX IF NOT EXISTS idx_trip_members_trip ON public.trip_members(trip_id);
 CREATE INDEX IF NOT EXISTS idx_trip_members_user ON public.trip_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_trip ON public.expenses(trip_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_pool ON public.expenses(pool_id);
 CREATE INDEX IF NOT EXISTS idx_settlements_trip ON public.settlements(trip_id);
 CREATE INDEX IF NOT EXISTS idx_concerns_expense ON public.concerns(expense_id);
+CREATE INDEX IF NOT EXISTS idx_pools_trip ON public.pools(trip_id);
+CREATE INDEX IF NOT EXISTS idx_pool_contributions_pool ON public.pool_contributions(pool_id);

@@ -3,26 +3,33 @@
 import React, { useState } from 'react';
 import { Trip, UserProfile } from '@/types';
 import UserSearchInput from './UserSearchInput';
-import { UserPlus, X, Copy, Check, Users, AtSign } from 'lucide-react';
+import { UserPlus, X, Copy, Check, Users, Trash2, Crown } from 'lucide-react';
 
 interface AddMemberModalProps {
   trip: Trip;
+  currentUser: UserProfile;
   isOpen: boolean;
   onClose: () => void;
   onAddMember: (userId: string) => Promise<void>;
+  onRemoveMember: (memberId: string) => Promise<void>;
 }
 
 export default function AddMemberModal({
   trip,
+  currentUser,
   isOpen,
   onClose,
   onAddMember,
+  onRemoveMember,
 }: AddMemberModalProps) {
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   if (!isOpen) return null;
+
+  const isHost = currentUser.id === trip.createdBy;
 
   const handleAdd = async () => {
     if (!selectedUser) return;
@@ -33,6 +40,16 @@ export default function AddMemberModal({
       onClose();
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRemove = async (memberId: string, username?: string) => {
+    if (!confirm(`Remove @${username || 'member'} from ${trip.name}?`)) return;
+    setRemovingId(memberId);
+    try {
+      await onRemoveMember(memberId);
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -91,26 +108,52 @@ export default function AddMemberModal({
             <div className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
               Existing Trip Members
             </div>
-            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-              {trip.members.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100 text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <div
-                      className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-bold"
-                      style={{ backgroundColor: m.color || '#3b82f6' }}
-                    >
-                      {m.name.charAt(0).toUpperCase()}
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+              {trip.members.map((m) => {
+                const memberIsHost = m.id === trip.createdBy;
+                const canRemove = isHost && !memberIsHost;
+
+                return (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-100 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div
+                        className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-bold shrink-0"
+                        style={{ backgroundColor: m.color || '#3b82f6' }}
+                      >
+                        {(m.username || m.name).charAt(0).toUpperCase()}
+                      </div>
+                      <span className="font-mono font-bold text-slate-900 truncate">
+                        @{m.username || m.name}
+                      </span>
+                      {m.id === currentUser.id && (
+                        <span className="text-[10px] font-semibold text-blue-600">(You)</span>
+                      )}
                     </div>
-                    <span className="font-bold text-slate-900">{m.name}</span>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {memberIsHost && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                          <Crown className="w-3 h-3" /> Host
+                        </span>
+                      )}
+                      {canRemove && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemove(m.id, m.username || m.name)}
+                          disabled={removingId === m.id}
+                          title={`Remove @${m.username || m.name}`}
+                          className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className="font-mono text-blue-600 font-bold text-[11px]">
-                    @{m.username}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
