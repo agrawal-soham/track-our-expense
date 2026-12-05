@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { Trip, Expense, Member, Concern, UserProfile, PoolSummary } from '@/types';
+import { getMemberExpenseShare } from '@/lib/calculations';
+import { normalizeCategory } from '@/lib/categories';
 import {
   Banknote,
   Smartphone,
@@ -12,6 +14,7 @@ import {
   Calendar,
   Sparkles,
   Wallet,
+  Pencil,
 } from 'lucide-react';
 
 interface TimelineTabProps {
@@ -21,6 +24,7 @@ interface TimelineTabProps {
   pools?: PoolSummary[];
   currentUser: UserProfile;
   onOpenAddExpense: () => void;
+  onOpenEditExpense?: (expense: Expense) => void;
   onOpenRaiseConcern: (expense: Expense) => void;
   onDeleteExpense: (expenseId: string) => Promise<void>;
   onResolveConcern: (concernId: string) => Promise<void>;
@@ -33,6 +37,7 @@ export default function TimelineTab({
   pools = [],
   currentUser,
   onOpenAddExpense,
+  onOpenEditExpense,
   onOpenRaiseConcern,
   onDeleteExpense,
   onResolveConcern,
@@ -46,12 +51,12 @@ export default function TimelineTab({
   const poolMap = new Map<string, PoolSummary>();
   pools.forEach((p) => poolMap.set(p.poolId, p));
 
-  const categories = ['All', ...Array.from(new Set(expenses.map((e) => e.category || 'General')))];
+  const categories = ['All', ...Array.from(new Set(expenses.map((e) => normalizeCategory(e.category))))];
 
   const filteredExpenses =
     filterCategory === 'All'
       ? expenses
-      : expenses.filter((e) => (e.category || 'General') === filterCategory);
+      : expenses.filter((e) => normalizeCategory(e.category) === filterCategory);
 
   const handleDelete = async (expenseId: string) => {
     if (!confirm('Are you sure you want to delete this expense entry?')) return;
@@ -112,12 +117,15 @@ export default function TimelineTab({
             const expenseConcerns = concerns.filter((c) => c.expenseId === expense.id);
             const unresolvedConcerns = expenseConcerns.filter((c) => !c.resolved);
 
+            const isCustomSplit =
+              Boolean(expense.splitAmounts && Object.keys(expense.splitAmounts).length > 0);
             const perPerson =
               expense.splitBetween.length > 0
                 ? Math.round((expense.amount / expense.splitBetween.length) * 100) / 100
                 : 0;
 
-            const isMeInSplit = expense.splitBetween.includes(currentUser.id);
+            const myShare = Math.round(getMemberExpenseShare(expense, currentUser.id) * 100) / 100;
+            const isMeInSplit = myShare > 0;
 
             return (
               <div
@@ -130,7 +138,7 @@ export default function TimelineTab({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap mb-1">
                         <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                          {expense.category || 'General'}
+                          {normalizeCategory(expense.category)}
                         </span>
 
                         {expense.paymentMode === 'cash' ? (
@@ -159,7 +167,7 @@ export default function TimelineTab({
                         {trip.currency}{expense.amount.toLocaleString()}
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {trip.currency}{perPerson}/person
+                        {isCustomSplit ? 'Custom split' : `${trip.currency}${perPerson}/person`}
                       </div>
                     </div>
                   </div>
@@ -214,7 +222,11 @@ export default function TimelineTab({
                           return (
                             <div
                               key={mId}
-                              title={`@${m?.username || m?.name || 'member'}`}
+                              title={
+                                isCustomSplit && expense.splitAmounts
+                                  ? `@${m?.username || m?.name || 'member'}: ${trip.currency}${expense.splitAmounts[mId] || 0}`
+                                  : `@${m?.username || m?.name || 'member'}`
+                              }
                               className="w-5 h-5 rounded-full ring-2 ring-white flex items-center justify-center text-white text-[9px] font-bold"
                               style={{ backgroundColor: m?.color || '#64748b' }}
                             >
@@ -225,7 +237,7 @@ export default function TimelineTab({
                       </div>
                       {isMeInSplit && (
                         <span className="text-[10px] bg-blue-50 text-blue-700 font-semibold px-1.5 py-0.5 rounded ml-1">
-                          Your share: {trip.currency}{perPerson}
+                          Your share: {trip.currency}{myShare}
                         </span>
                       )}
                     </div>
@@ -269,16 +281,28 @@ export default function TimelineTab({
                       </span>
                     </button>
 
-                    {canDelete && (
-                      <button
-                        onClick={() => handleDelete(expense.id)}
-                        disabled={deletingId === expense.id}
-                        className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Delete</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {currentUser.id === trip.createdBy && onOpenEditExpense && (
+                        <button
+                          onClick={() => onOpenEditExpense(expense)}
+                          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 hover:bg-blue-50 px-2 py-1.5 rounded-lg font-medium transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Edit</span>
+                        </button>
+                      )}
+
+                      {canDelete && (
+                        <button
+                          onClick={() => handleDelete(expense.id)}
+                          disabled={deletingId === expense.id}
+                          className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Delete</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

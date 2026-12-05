@@ -6,6 +6,7 @@ export interface UserProfile {
   full_name: string;
   email: string;
   avatar_url?: string;
+  upi_id?: string | null;
   is_admin?: boolean;
   created_at: string;
 }
@@ -16,6 +17,7 @@ export interface Member {
   name: string;
   email?: string;
   avatar?: string;
+  upiId?: string | null;
   color: string;
   joinedAt: string;
 }
@@ -40,12 +42,26 @@ export interface Expense {
   paidBy: string; // user profile UUID
   poolId?: string | null; // optional pool UUID if paid from a trip pool
   splitBetween: string[]; // user profile UUIDs
+  splitAmounts?: Record<string, number> | null; // optional custom amounts per memberId
   paymentMode: PaymentMode;
   remarks?: string;
   category: string;
   date: string;
   createdAt: string;
   createdBy: string;
+}
+
+export interface PersonalExpense {
+  id: string;
+  tripId: string;
+  userId: string;
+  title: string;
+  amount: number;
+  paymentMode: PaymentMode;
+  category: string;
+  notes?: string;
+  date: string;
+  createdAt: string;
 }
 
 export interface PoolContribution {
@@ -95,7 +111,7 @@ export interface Concern {
   createdAt: string;
 }
 
-export type SettlementStatus = 'pending' | 'approved' | 'rejected';
+export type SettlementStatus = 'requested' | 'pending' | 'approved' | 'rejected';
 
 export interface Settlement {
   id: string;
@@ -132,6 +148,7 @@ export interface SimplifiedDebt {
   toMemberId: string;
   toMemberName: string;
   toUsername: string;
+  toUpiId?: string | null;
   amount: number;
 }
 

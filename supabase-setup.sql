@@ -9,8 +9,13 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   full_name TEXT NOT NULL,
   email TEXT UNIQUE NOT NULL,
   avatar_url TEXT,
+  upi_id TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Migration for existing profiles table
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS upi_id TEXT;
 
 -- Enable RLS on profiles
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
@@ -41,17 +46,19 @@ BEGIN
     clean_username := clean_username || '_' || substr(new.id::text, 1, 4);
   END IF;
 
-  INSERT INTO public.profiles (id, username, full_name, email, avatar_url)
+  INSERT INTO public.profiles (id, username, full_name, email, avatar_url, upi_id)
   VALUES (
     new.id,
     clean_username,
     COALESCE(new.raw_user_meta_data->>'full_name', clean_username),
     new.email,
-    new.raw_user_meta_data->>'avatar_url'
+    new.raw_user_meta_data->>'avatar_url',
+    NULLIF(trim(COALESCE(new.raw_user_meta_data->>'upi_id', '')), '')
   )
   ON CONFLICT (id) DO UPDATE
   SET full_name = EXCLUDED.full_name,
-      avatar_url = EXCLUDED.avatar_url;
+      avatar_url = EXCLUDED.avatar_url,
+      upi_id = COALESCE(EXCLUDED.upi_id, public.profiles.upi_id);
 
   RETURN new;
 END;
@@ -137,11 +144,17 @@ CREATE TABLE IF NOT EXISTS public.settlements (
   amount NUMERIC(10, 2) NOT NULL,
   payment_mode TEXT CHECK (payment_mode IN ('cash', 'online')) DEFAULT 'online',
   notes TEXT,
-  status TEXT CHECK (status IN ('pending', 'approved', 'rejected')) DEFAULT 'pending',
+  status TEXT CHECK (status IN ('requested', 'pending', 'approved', 'rejected')) DEFAULT 'pending',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   resolved_at TIMESTAMPTZ,
   resolved_by UUID REFERENCES public.profiles(id)
 );
+
+-- Migration for existing settlements table to support 3-step 'requested' status
+ALTER TABLE public.settlements DROP CONSTRAINT IF EXISTS settlements_status_check;
+ALTER TABLE public.settlements
+  ADD CONSTRAINT settlements_status_check
+  CHECK (status IN ('requested', 'pending', 'approved', 'rejected'));
 
 ALTER TABLE public.settlements ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Settlements viewable by trip members" ON public.settlements FOR ALL USING (true);
@@ -178,6 +191,10 @@ CREATE POLICY "Pool contributions viewable by trip members" ON public.pool_contr
 ALTER TABLE public.expenses
   ADD COLUMN IF NOT EXISTS pool_id UUID REFERENCES public.pools(id) ON DELETE SET NULL;
 
+-- Optional split_amounts JSONB on expenses for custom per-member splits
+ALTER TABLE public.expenses
+  ADD COLUMN IF NOT EXISTS split_amounts JSONB;
+
 -- Indexes for maximum query performance
 CREATE INDEX IF NOT EXISTS idx_trip_members_trip ON public.trip_members(trip_id);
 CREATE INDEX IF NOT EXISTS idx_trip_members_user ON public.trip_members(user_id);
@@ -187,3 +204,22 @@ CREATE INDEX IF NOT EXISTS idx_settlements_trip ON public.settlements(trip_id);
 CREATE INDEX IF NOT EXISTS idx_concerns_expense ON public.concerns(expense_id);
 CREATE INDEX IF NOT EXISTS idx_pools_trip ON public.pools(trip_id);
 CREATE INDEX IF NOT EXISTS idx_pool_contributions_pool ON public.pool_contributions(pool_id);
+
+-- 9. PERSONAL EXPENSES TABLE (Private per-user spends invisible to other trip members)
+CREATE TABLE IF NOT EXISTS public.personal_expenses (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  trip_id UUID REFERENCES public.trips(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  amount NUMERIC(10, 2) NOT NULL,
+  payment_mode TEXT CHECK (payment_mode IN ('cash', 'online')) DEFAULT 'online',
+  category TEXT DEFAULT 'General',
+  notes TEXT,
+  date DATE DEFAULT CURRENT_DATE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.personal_expenses ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Personal expenses access" ON public.personal_expenses FOR ALL USING (true);
+
+CREATE INDEX IF NOT EXISTS idx_personal_expenses_trip_user ON public.personal_expenses(trip_id, user_id);

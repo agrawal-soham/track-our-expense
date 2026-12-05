@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Trip, UserProfile } from '@/types';
-import { Compass, Users, Share2, Plus, Check, ChevronDown, LogOut, Copy, ShieldAlert } from 'lucide-react';
+import { Compass, Users, Share2, Plus, Check, ChevronDown, LogOut, Copy, ShieldAlert, Smartphone, Pencil } from 'lucide-react';
 
 interface NavbarProps {
   trip: Trip | null;
@@ -10,6 +10,7 @@ interface NavbarProps {
   onOpenCreateTrip: () => void;
   onOpenAddMember: () => void;
   onOpenAdmin?: () => void;
+  onUpdateUpiId?: (upiId: string) => Promise<{ error?: string }>;
   tripsList: Trip[];
   onSelectTrip: (tripId: string) => void;
   onSignOut: () => void;
@@ -21,6 +22,7 @@ export default function Navbar({
   onOpenCreateTrip,
   onOpenAddMember,
   onOpenAdmin,
+  onUpdateUpiId,
   tripsList,
   onSelectTrip,
   onSignOut,
@@ -29,6 +31,10 @@ export default function Navbar({
   const [copiedId, setCopiedId] = useState(false);
   const [showTripMenu, setShowTripMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [editingUpi, setEditingUpi] = useState(false);
+  const [upiInput, setUpiInput] = useState(currentUser.upi_id || '');
+  const [savingUpi, setSavingUpi] = useState(false);
+  const [upiFeedback, setUpiFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Check if current user is admin
   const isAdmin =
@@ -220,6 +226,99 @@ export default function Navbar({
                       {copiedId ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
+
+                  {/* UPI ID Card Button / Editor */}
+                  {onUpdateUpiId && (
+                    <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase flex items-center gap-1">
+                            <Smartphone className="w-3 h-3 text-emerald-600" />
+                            Your UPI ID
+                          </div>
+                          {!editingUpi && (
+                            <div
+                              className={`text-xs font-mono truncate mt-0.5 ${
+                                currentUser.upi_id
+                                  ? 'text-emerald-700 font-bold'
+                                  : 'text-amber-600 font-medium'
+                              }`}
+                            >
+                              {currentUser.upi_id || 'Not set — add for 1-tap pay'}
+                            </div>
+                          )}
+                        </div>
+                        {!editingUpi && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUpiInput(currentUser.upi_id || '');
+                              setUpiFeedback(null);
+                              setEditingUpi(true);
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700 px-2 py-1 rounded-lg hover:bg-blue-50 transition shrink-0"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            {currentUser.upi_id ? 'Edit' : 'Add'}
+                          </button>
+                        )}
+                      </div>
+
+                      {editingUpi && (
+                        <div className="space-y-1.5">
+                          <input
+                            type="text"
+                            value={upiInput}
+                            onChange={(e) => setUpiInput(e.target.value.trim().toLowerCase())}
+                            placeholder="name@okaxis"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={savingUpi}
+                              onClick={async () => {
+                                setSavingUpi(true);
+                                setUpiFeedback(null);
+                                const res = await onUpdateUpiId(upiInput);
+                                setSavingUpi(false);
+                                if (res.error) {
+                                  setUpiFeedback({ type: 'err', text: res.error });
+                                } else {
+                                  setUpiFeedback({ type: 'ok', text: 'Saved!' });
+                                  setEditingUpi(false);
+                                }
+                              }}
+                              className="flex-1 py-1 text-[11px] font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition disabled:opacity-60"
+                            >
+                              {savingUpi ? 'Saving...' : 'Save UPI'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingUpi}
+                              onClick={() => {
+                                setEditingUpi(false);
+                                setUpiFeedback(null);
+                              }}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {upiFeedback && (
+                        <div
+                          className={`text-[11px] font-semibold ${
+                            upiFeedback.type === 'ok' ? 'text-emerald-600' : 'text-rose-600'
+                          }`}
+                        >
+                          {upiFeedback.text}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {isAdmin && onOpenAdmin && (
                     <button

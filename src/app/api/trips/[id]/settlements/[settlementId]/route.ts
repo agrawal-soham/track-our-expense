@@ -10,14 +10,16 @@ export async function PATCH(
     const body = await req.json();
     const { status, resolvedBy } = body;
 
-    if (status !== 'approved' && status !== 'rejected') {
-      return NextResponse.json({ error: 'Status must be approved or rejected' }, { status: 400 });
+    if (status !== 'pending' && status !== 'approved' && status !== 'rejected') {
+      return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
     }
 
     const updated = await supabaseDb.updateSettlementStatus(settlementId, status, resolvedBy);
     return NextResponse.json({ settlement: updated });
   } catch (err: any) {
     console.error('Error updating settlement:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    const msg = err.message || 'Failed to update settlement';
+    const status = msg.includes('Only the') ? 403 : msg.includes('already') || msg.includes('must') ? 400 : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
 }

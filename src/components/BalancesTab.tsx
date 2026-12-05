@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Trip, MemberBalance, SimplifiedDebt, UserProfile, PoolSummary } from '@/types';
 import {
   ArrowRight,
@@ -12,6 +12,9 @@ import {
   Wallet,
   Plus,
   Trash2,
+  Smartphone,
+  Send,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface BalancesTabProps {
@@ -21,6 +24,9 @@ interface BalancesTabProps {
   poolSummaries?: PoolSummary[];
   currentUser: UserProfile;
   onQuickSettle: (fromId: string, toId: string, amount: number) => void;
+  onPayViaUpi?: (debt: SimplifiedDebt) => void;
+  onRequestPay?: (debt: SimplifiedDebt) => Promise<void>;
+  onDirectConfirmSettled?: (debt: SimplifiedDebt) => Promise<void>;
   onOpenCreatePool?: () => void;
   onOpenAddDeposit?: (pool: PoolSummary) => void;
   onDeletePool?: (poolId: string) => Promise<void>;
@@ -33,10 +39,15 @@ export default function BalancesTab({
   poolSummaries = [],
   currentUser,
   onQuickSettle,
+  onPayViaUpi,
+  onRequestPay,
+  onDirectConfirmSettled,
   onOpenCreatePool,
   onOpenAddDeposit,
   onDeletePool,
 }: BalancesTabProps) {
+  const [confirmDebtKey, setConfirmDebtKey] = useState<string | null>(null);
+  const [busyDebtKey, setBusyDebtKey] = useState<string | null>(null);
   // Find current logged-in user's balance
   const myBalance = memberBalances.find((b) => b.memberId === currentUser.id);
 
@@ -89,6 +100,267 @@ export default function BalancesTab({
           </div>
         </div>
       )}
+
+      {/* Suggested Settlements (Smart Debt Minimization) */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <Scale className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 text-base">Direct Payments Needed</h3>
+              <p className="text-xs text-slate-500">
+                Minimizes transactions to eliminate circular IOUs
+              </p>
+            </div>
+          </div>
+
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 whitespace-nowrap shrink-0">
+            {debts.length} {debts.length === 1 ? 'transfer' : 'transfers'}
+          </span>
+        </div>
+
+        {debts.length === 0 ? (
+          <div className="text-center py-8 text-slate-500">
+            <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
+            <p className="font-semibold text-slate-800">Everyone is square!</p>
+            <p className="text-xs">No pending debts between any members in this trip.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {debts.map((debt, idx) => {
+              const isSenderMe = currentUser.id === debt.fromMemberId;
+              const isRecipientMe = currentUser.id === debt.toMemberId;
+              const isInvolved = isSenderMe || isRecipientMe;
+
+              return (
+                <div
+                  key={idx}
+                  className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-slate-900 text-sm">
+                      {isSenderMe ? (
+                        <span className="text-blue-600">You</span>
+                      ) : (
+                        <span className="font-mono">@{debt.fromUsername || debt.fromMemberName}</span>
+                      )}
+                    </span>
+
+                    <div className="flex items-center gap-1 text-slate-400">
+                      <span className="text-[11px] font-medium text-slate-500">pays</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                    </div>
+
+                    <span className="font-bold text-slate-900 text-sm">
+                      {isRecipientMe ? (
+                        <span className="text-blue-600">You</span>
+                      ) : (
+                        <span className="font-mono">@{debt.toUsername || debt.toMemberName}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between sm:justify-end gap-2.5">
+                    <span className="font-extrabold text-base text-slate-900">
+                      {trip.currency}{debt.amount.toLocaleString()}
+                    </span>
+
+                    {isInvolved && (() => {
+                      const debtKey = `${debt.fromMemberId}->${debt.toMemberId}`;
+                      const isConfirming = confirmDebtKey === debtKey;
+                      const isBusy = busyDebtKey === debtKey;
+
+                      if (isSenderMe) {
+                        return (
+                          <div className="flex items-center gap-2 flex-wrap justify-end">
+                            {onPayViaUpi && (
+                              <button
+                                type="button"
+                                onClick={() => onPayViaUpi(debt)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition cursor-pointer"
+                              >
+                                <Smartphone className="w-3.5 h-3.5" />
+                                <span>Pay Now</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onQuickSettle(debt.fromMemberId, debt.toMemberId, debt.amount)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer"
+                            >
+                              <HandCoins className="w-3.5 h-3.5" />
+                              <span>Send Approval</span>
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      // isRecipientMe: someone owes me
+                      if (isConfirming) {
+                        return (
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-1">
+                            <span className="text-[11px] font-bold text-emerald-900 mr-1">
+                              Received {trip.currency}{debt.amount.toLocaleString()}?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                if (!onDirectConfirmSettled) return;
+                                setBusyDebtKey(debtKey);
+                                try {
+                                  await onDirectConfirmSettled(debt);
+                                  setConfirmDebtKey(null);
+                                } finally {
+                                  setBusyDebtKey(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition disabled:opacity-60 cursor-pointer"
+                            >
+                              {isBusy ? 'Settling...' : 'Yes, Settled'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDebtKey(null)}
+                              className="px-2 py-1 text-[11px] font-semibold rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 transition cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
+                          {onRequestPay && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusyDebtKey(debtKey);
+                                try {
+                                  await onRequestPay(debt);
+                                } finally {
+                                  setBusyDebtKey(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition disabled:opacity-60 cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>{isBusy ? 'Sending...' : 'Request Pay'}</span>
+                            </button>
+                          )}
+                          {onDirectConfirmSettled ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => setConfirmDebtKey(debtKey)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition disabled:opacity-60 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Confirm Settled</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onQuickSettle(debt.fromMemberId, debt.toMemberId, debt.amount)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+                            >
+                              <HandCoins className="w-3.5 h-3.5" />
+                              <span>Record Pay</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Individual Net Balances Breakdown */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
+        <h3 className="font-bold text-slate-900 text-base mb-1">All Member Standings</h3>
+        <p className="text-xs text-slate-500 mb-4">
+          Detailed breakdown of total spent, consumption share, and net balance
+        </p>
+
+        <div className="space-y-3">
+          {memberBalances.map((m) => {
+            const isMe = currentUser.id === m.memberId;
+
+            return (
+              <div
+                key={m.memberId}
+                className={`p-3.5 rounded-xl border transition ${
+                  isMe ? 'border-blue-300 bg-blue-50/30' : 'border-slate-100 bg-slate-50/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
+                      style={{ backgroundColor: m.memberColor || '#3b82f6' }}
+                    >
+                      {(m.username || m.memberName).charAt(0).toUpperCase()}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold font-mono text-slate-900 text-sm">
+                        @{m.username || m.memberName}
+                      </span>
+                      {isMe && <span className="text-blue-600 text-xs font-semibold">(You)</span>}
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    {m.netBalance > 0.01 ? (
+                      <span className="font-extrabold text-sm text-emerald-600 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                        +{trip.currency}{m.netBalance.toLocaleString()}
+                      </span>
+                    ) : m.netBalance < -0.01 ? (
+                      <span className="font-extrabold text-sm text-rose-600 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
+                        -{trip.currency}{Math.abs(m.netBalance).toLocaleString()}
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-xs text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
+                        Settled
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-500 pt-2 border-t border-slate-200/60">
+                  <div>
+                    Paid for trip: <strong className="text-slate-700">{trip.currency}{m.totalPaid.toLocaleString()}</strong>
+                  </div>
+                  <div>
+                    Fair share: <strong className="text-slate-700">{trip.currency}{m.totalShare.toLocaleString()}</strong>
+                  </div>
+                  <div>
+                    Settlements paid: <strong className="text-slate-700">{trip.currency}{m.settlementsPaid.toLocaleString()}</strong>
+                  </div>
+                  <div>
+                    Settlements received: <strong className="text-slate-700">{trip.currency}{m.settlementsReceived.toLocaleString()}</strong>
+                  </div>
+                </div>
+                {Math.abs(m.poolCashHeld) > 0.01 && (
+                  <div className="mt-2 text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200/70 rounded-lg px-2.5 py-1 inline-block font-medium">
+                    {m.poolCashHeld > 0
+                      ? `Holding ${trip.currency}${m.poolCashHeld.toLocaleString()} unspent pool balance`
+                      : `Covered ${trip.currency}${Math.abs(m.poolCashHeld).toLocaleString()} pool overspend`}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Trip Pools (Shared Cash / Wallet held by a Pool Holder) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
@@ -218,171 +490,6 @@ export default function BalancesTab({
             })}
           </div>
         )}
-      </div>
-
-      {/* Suggested Settlements (Smart Debt Minimization) */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
-        <div className="flex items-center justify-between gap-2 mb-4">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <Scale className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-slate-900 text-base">Direct Payments Needed</h3>
-              <p className="text-xs text-slate-500">
-                Minimizes transactions to eliminate circular IOUs
-              </p>
-            </div>
-          </div>
-
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 whitespace-nowrap shrink-0">
-            {debts.length} {debts.length === 1 ? 'transfer' : 'transfers'}
-          </span>
-        </div>
-
-        {debts.length === 0 ? (
-          <div className="text-center py-8 text-slate-500">
-            <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
-            <p className="font-semibold text-slate-800">Everyone is square!</p>
-            <p className="text-xs">No pending debts between any members in this trip.</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {debts.map((debt, idx) => {
-              const isSenderMe = currentUser.id === debt.fromMemberId;
-              const isRecipientMe = currentUser.id === debt.toMemberId;
-              const isInvolved = isSenderMe || isRecipientMe;
-
-              return (
-                <div
-                  key={idx}
-                  className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-slate-900 text-sm">
-                      {isSenderMe ? (
-                        <span className="text-blue-600">You</span>
-                      ) : (
-                        <span className="font-mono">@{debt.fromUsername || debt.fromMemberName}</span>
-                      )}
-                    </span>
-
-                    <div className="flex items-center gap-1 text-slate-400">
-                      <span className="text-[11px] font-medium text-slate-500">pays</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                    </div>
-
-                    <span className="font-bold text-slate-900 text-sm">
-                      {isRecipientMe ? (
-                        <span className="text-blue-600">You</span>
-                      ) : (
-                        <span className="font-mono">@{debt.toUsername || debt.toMemberName}</span>
-                      )}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-3">
-                    <span className="font-extrabold text-base text-slate-900">
-                      {trip.currency}{debt.amount.toLocaleString()}
-                    </span>
-
-                    {isInvolved && (
-                      <button
-                        onClick={() => onQuickSettle(debt.fromMemberId, debt.toMemberId, debt.amount)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl transition ${
-                          isSenderMe
-                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
-                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                        }`}
-                      >
-                        <HandCoins className="w-3.5 h-3.5" />
-                        <span>{isSenderMe ? 'Pay Now' : 'Record Pay'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Individual Net Balances Breakdown */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
-        <h3 className="font-bold text-slate-900 text-base mb-1">All Member Standings</h3>
-        <p className="text-xs text-slate-500 mb-4">
-          Detailed breakdown of total spent, consumption share, and net balance
-        </p>
-
-        <div className="space-y-3">
-          {memberBalances.map((m) => {
-            const isMe = currentUser.id === m.memberId;
-
-            return (
-              <div
-                key={m.memberId}
-                className={`p-3.5 rounded-xl border transition ${
-                  isMe ? 'border-blue-300 bg-blue-50/30' : 'border-slate-100 bg-slate-50/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-3 mb-2">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                      style={{ backgroundColor: m.memberColor || '#3b82f6' }}
-                    >
-                      {(m.username || m.memberName).charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold font-mono text-slate-900 text-sm">
-                        @{m.username || m.memberName}
-                      </span>
-                      {isMe && <span className="text-blue-600 text-xs font-semibold">(You)</span>}
-                    </div>
-                  </div>
-
-                  <div className="text-right">
-                    {m.netBalance > 0.01 ? (
-                      <span className="font-extrabold text-sm text-emerald-600 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                        +{trip.currency}{m.netBalance.toLocaleString()}
-                      </span>
-                    ) : m.netBalance < -0.01 ? (
-                      <span className="font-extrabold text-sm text-rose-600 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-lg">
-                        -{trip.currency}{Math.abs(m.netBalance).toLocaleString()}
-                      </span>
-                    ) : (
-                      <span className="font-semibold text-xs text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
-                        Settled
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-500 pt-2 border-t border-slate-200/60">
-                  <div>
-                    Paid for trip: <strong className="text-slate-700">{trip.currency}{m.totalPaid.toLocaleString()}</strong>
-                  </div>
-                  <div>
-                    Fair share: <strong className="text-slate-700">{trip.currency}{m.totalShare.toLocaleString()}</strong>
-                  </div>
-                  <div>
-                    Settlements paid: <strong className="text-slate-700">{trip.currency}{m.settlementsPaid.toLocaleString()}</strong>
-                  </div>
-                  <div>
-                    Settlements received: <strong className="text-slate-700">{trip.currency}{m.settlementsReceived.toLocaleString()}</strong>
-                  </div>
-                </div>
-                {Math.abs(m.poolCashHeld) > 0.01 && (
-                  <div className="mt-2 text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-200/70 rounded-lg px-2.5 py-1 inline-block font-medium">
-                    {m.poolCashHeld > 0
-                      ? `Holding ${trip.currency}${m.poolCashHeld.toLocaleString()} unspent pool balance`
-                      : `Covered ${trip.currency}${Math.abs(m.poolCashHeld).toLocaleString()} pool overspend`}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
       </div>
     </div>
   );

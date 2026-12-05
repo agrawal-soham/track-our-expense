@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabaseClient';
-import { Trip, Member, Expense, Concern, Settlement, Pool, PoolContribution } from '@/types';
+import { Trip, Member, Expense, Concern, Settlement, Pool, PoolContribution, PersonalExpense } from '@/types';
 import { calculateAnalytics } from '@/lib/calculations';
 
 const COLORS = ['#3b82f6', '#10b981', '#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4', '#f97316', '#14b8a6', '#6366f1'];
@@ -76,11 +76,22 @@ export const supabaseDb = {
 
   // Get members of a trip
   async getTripMembers(tripId: string): Promise<Member[]> {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('trip_members')
-      .select('user_id, joined_at, profiles(id, username, full_name, email, avatar_url)')
+      .select('user_id, joined_at, profiles(id, username, full_name, email, avatar_url, upi_id)')
       .eq('trip_id', tripId)
       .order('joined_at', { ascending: true });
+
+    // Graceful fallback if profiles.upi_id migration has not been run yet
+    if (error) {
+      const fallback = await supabase
+        .from('trip_members')
+        .select('user_id, joined_at, profiles(id, username, full_name, email, avatar_url)')
+        .eq('trip_id', tripId)
+        .order('joined_at', { ascending: true });
+      data = fallback.data as any;
+      error = fallback.error;
+    }
 
     if (error || !data) return [];
 
@@ -92,6 +103,7 @@ export const supabaseDb = {
         name: p?.full_name || p?.username || 'Member',
         email: p?.email || '',
         avatar: p?.avatar_url,
+        upiId: p?.upi_id || null,
         color: COLORS[idx % COLORS.length],
         joinedAt: row.joined_at,
       };
@@ -125,6 +137,7 @@ export const supabaseDb = {
       paidBy: e.paid_by,
       poolId: e.pool_id || null,
       splitBetween: e.split_between || [],
+      splitAmounts: e.split_amounts || null,
       paymentMode: e.payment_mode || 'online',
       remarks: e.remarks || '',
       category: e.category || 'General',
@@ -393,7 +406,7 @@ export const supabaseDb = {
     return { success: true };
   },
 
-  // Add Expense
+  // Add Expense (enforces payer & pool permissions on backend)
   async addExpense(expenseData: {
     tripId: string;
     title: string;
@@ -401,17 +414,50 @@ export const supabaseDb = {
     paidBy: string;
     poolId?: string | null;
     splitBetween: string[];
+    splitAmounts?: Record<string, number> | null;
     paymentMode: 'cash' | 'online';
     remarks?: string;
     category: string;
     date: string;
     createdBy: string;
   }) {
+    const { data: tripRow, error: tripErr } = await supabase
+      .from('trips')
+      .select('id, created_by')
+      .eq('id', expenseData.tripId)
+      .single();
+
+    if (tripErr || !tripRow) {
+      throw new Error('Trip not found');
+    }
+
+    const isHost = tripRow.created_by === expenseData.createdBy;
+    let resolvedPaidBy = expenseData.paidBy;
+
+    if (expenseData.poolId) {
+      const { data: poolRow, error: poolErr } = await supabase
+        .from('pools')
+        .select('id, holder_id')
+        .eq('id', expenseData.poolId)
+        .eq('trip_id', expenseData.tripId)
+        .single();
+
+      if (poolErr || !poolRow) {
+        throw new Error('Selected pool not found');
+      }
+      if (!isHost && poolRow.holder_id !== expenseData.createdBy) {
+        throw new Error('Only the pool holder or trip host can pay from this pool.');
+      }
+      resolvedPaidBy = poolRow.holder_id;
+    } else if (!isHost && resolvedPaidBy !== expenseData.createdBy) {
+      throw new Error('Only the trip host can log an expense paid by another member.');
+    }
+
     const insertPayload: Record<string, any> = {
       trip_id: expenseData.tripId,
       title: expenseData.title,
       amount: expenseData.amount,
-      paid_by: expenseData.paidBy,
+      paid_by: resolvedPaidBy,
       split_between: expenseData.splitBetween,
       payment_mode: expenseData.paymentMode,
       remarks: expenseData.remarks || '',
@@ -422,10 +468,85 @@ export const supabaseDb = {
     if (expenseData.poolId) {
       insertPayload.pool_id = expenseData.poolId;
     }
+    if (expenseData.splitAmounts && Object.keys(expenseData.splitAmounts).length > 0) {
+      insertPayload.split_amounts = expenseData.splitAmounts;
+    }
 
     const { data, error } = await supabase
       .from('expenses')
       .insert(insertPayload)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+
+  // Update Expense (Trip Host only)
+  async updateExpense(expenseData: {
+    tripId: string;
+    expenseId: string;
+    title: string;
+    amount: number;
+    paidBy: string;
+    poolId?: string | null;
+    splitBetween: string[];
+    splitAmounts?: Record<string, number> | null;
+    paymentMode: 'cash' | 'online';
+    remarks?: string;
+    category: string;
+    date: string;
+    requesterId: string;
+  }) {
+    const { data: tripRow, error: tripErr } = await supabase
+      .from('trips')
+      .select('id, created_by')
+      .eq('id', expenseData.tripId)
+      .single();
+
+    if (tripErr || !tripRow) {
+      throw new Error('Trip not found');
+    }
+    if (tripRow.created_by !== expenseData.requesterId) {
+      throw new Error('Only the Trip Host can edit expenses.');
+    }
+
+    let resolvedPaidBy = expenseData.paidBy;
+    if (expenseData.poolId) {
+      const { data: poolRow, error: poolErr } = await supabase
+        .from('pools')
+        .select('id, holder_id')
+        .eq('id', expenseData.poolId)
+        .eq('trip_id', expenseData.tripId)
+        .single();
+
+      if (poolErr || !poolRow) {
+        throw new Error('Selected pool not found');
+      }
+      resolvedPaidBy = poolRow.holder_id;
+    }
+
+    const updatePayload: Record<string, any> = {
+      title: expenseData.title,
+      amount: expenseData.amount,
+      paid_by: resolvedPaidBy,
+      pool_id: expenseData.poolId || null,
+      split_between: expenseData.splitBetween,
+      split_amounts:
+        expenseData.splitAmounts && Object.keys(expenseData.splitAmounts).length > 0
+          ? expenseData.splitAmounts
+          : null,
+      payment_mode: expenseData.paymentMode,
+      remarks: expenseData.remarks || '',
+      category: expenseData.category || 'General',
+      date: expenseData.date,
+    };
+
+    const { data, error } = await supabase
+      .from('expenses')
+      .update(updatePayload)
+      .eq('id', expenseData.expenseId)
+      .eq('trip_id', expenseData.tripId)
       .select()
       .single();
 
@@ -487,10 +608,11 @@ export const supabaseDb = {
     amount: number;
     paymentMode: 'cash' | 'online';
     notes?: string;
-    autoApprove?: boolean;
+    status?: 'requested' | 'pending' | 'approved';
     resolvedBy?: string;
   }) {
-    const isApproved = Boolean(data.autoApprove && data.resolvedBy === data.toUser);
+    const finalStatus = data.status || 'pending';
+    const isResolved = finalStatus === 'approved';
     const { data: set, error } = await supabase
       .from('settlements')
       .insert({
@@ -500,8 +622,8 @@ export const supabaseDb = {
         amount: data.amount,
         payment_mode: data.paymentMode,
         notes: data.notes || '',
-        status: isApproved ? 'approved' : 'pending',
-        ...(isApproved
+        status: finalStatus,
+        ...(isResolved
           ? {
               resolved_at: new Date().toISOString(),
               resolved_by: data.resolvedBy,
@@ -515,15 +637,55 @@ export const supabaseDb = {
     return set;
   },
 
-  // Update Settlement Status
-  async updateSettlementStatus(settlementId: string, status: 'approved' | 'rejected', resolvedBy: string) {
+  // Update Settlement Status with strict state-machine & actor validation
+  async updateSettlementStatus(
+    settlementId: string,
+    status: 'pending' | 'approved' | 'rejected',
+    resolvedBy: string
+  ) {
+    const { data: existing, error: fetchErr } = await supabase
+      .from('settlements')
+      .select('*')
+      .eq('id', settlementId)
+      .single();
+
+    if (fetchErr || !existing) {
+      throw new Error('Settlement not found');
+    }
+
+    if (existing.status === 'approved' || existing.status === 'rejected') {
+      throw new Error('This settlement is already finalized.');
+    }
+
+    if (existing.status === 'requested') {
+      if (status === 'pending' && resolvedBy !== existing.from_user) {
+        throw new Error('Only the payer can mark a requested payment as done.');
+      }
+      if (status === 'approved') {
+        throw new Error('Payer must mark payment done before approval.');
+      }
+      if (
+        status === 'rejected' &&
+        resolvedBy !== existing.from_user &&
+        resolvedBy !== existing.to_user
+      ) {
+        throw new Error('Only the involved parties can decline or cancel this request.');
+      }
+    } else if (existing.status === 'pending') {
+      if ((status === 'approved' || status === 'rejected') && resolvedBy !== existing.to_user) {
+        throw new Error('Only the recipient can approve or reject this payment.');
+      }
+    }
+
+    const updatePayload: Record<string, any> = { status };
+    if (status === 'approved' || status === 'rejected') {
+      updatePayload.resolved_at = new Date().toISOString();
+      updatePayload.resolved_by = resolvedBy;
+    }
+
     const { data, error } = await supabase
       .from('settlements')
-      .update({
-        status,
-        resolved_at: new Date().toISOString(),
-        resolved_by: resolvedBy,
-      })
+      .update(updatePayload)
       .eq('id', settlementId)
       .select()
       .single();
@@ -631,5 +793,97 @@ export const supabaseDb = {
       return { success: false, error: error.message, status: 500 };
     }
     return { success: true };
+  },
+
+  // Private Personal Expenses (scoped strictly to tripId + userId)
+  async getPersonalExpenses(tripId: string, userId: string): Promise<{ items: PersonalExpense[]; tableMissing?: boolean }> {
+    const { data, error } = await supabase
+      .from('personal_expenses')
+      .select('*')
+      .eq('trip_id', tripId)
+      .eq('user_id', userId)
+      .order('date', { ascending: false });
+
+    if (error) {
+      if (error.code === 'PGRST205' || error.message?.includes('personal_expenses')) {
+        return { items: [], tableMissing: true };
+      }
+      throw error;
+    }
+
+    const items: PersonalExpense[] = (data || []).map((row: any) => ({
+      id: row.id,
+      tripId: row.trip_id,
+      userId: row.user_id,
+      title: row.title,
+      amount: parseFloat(row.amount),
+      paymentMode: row.payment_mode || 'online',
+      category: row.category || 'General',
+      notes: row.notes || '',
+      date: row.date,
+      createdAt: row.created_at,
+    }));
+
+    return { items };
+  },
+
+  async addPersonalExpense(data: {
+    tripId: string;
+    userId: string;
+    title: string;
+    amount: number;
+    paymentMode: 'cash' | 'online';
+    category: string;
+    notes?: string;
+    date: string;
+  }): Promise<{ item?: PersonalExpense; tableMissing?: boolean }> {
+    const { data: row, error } = await supabase
+      .from('personal_expenses')
+      .insert({
+        trip_id: data.tripId,
+        user_id: data.userId,
+        title: data.title.trim(),
+        amount: Math.round(data.amount * 100) / 100,
+        payment_mode: data.paymentMode === 'cash' ? 'cash' : 'online',
+        category: data.category || 'General',
+        notes: data.notes?.trim() || '',
+        date: data.date,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === 'PGRST205' || error.message?.includes('personal_expenses')) {
+        return { tableMissing: true };
+      }
+      throw error;
+    }
+
+    return {
+      item: {
+        id: row.id,
+        tripId: row.trip_id,
+        userId: row.user_id,
+        title: row.title,
+        amount: parseFloat(row.amount),
+        paymentMode: row.payment_mode || 'online',
+        category: row.category || 'General',
+        notes: row.notes || '',
+        date: row.date,
+        createdAt: row.created_at,
+      },
+    };
+  },
+
+  async deletePersonalExpense(tripId: string, expenseId: string, userId: string): Promise<boolean> {
+    const { error } = await supabase
+      .from('personal_expenses')
+      .delete()
+      .eq('id', expenseId)
+      .eq('trip_id', tripId)
+      .eq('user_id', userId);
+
+    if (error) throw error;
+    return true;
   },
 };

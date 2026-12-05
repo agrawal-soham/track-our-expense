@@ -8,12 +8,26 @@ import {
   Pool,
   PoolSummary,
 } from '@/types';
+import { normalizeCategory } from '@/lib/categories';
 
 /**
  * Rounds a number to 2 decimal places to avoid floating point anomalies
  */
 export function round2(num: number): number {
   return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Returns a single member's share of an expense (supports equal & custom splits)
+ */
+export function getMemberExpenseShare(exp: Expense, memberId: string): number {
+  if (exp.splitAmounts && Object.keys(exp.splitAmounts).length > 0) {
+    return Number(exp.splitAmounts[memberId] || 0);
+  }
+  if (exp.splitBetween.includes(memberId) && exp.splitBetween.length > 0) {
+    return exp.amount / exp.splitBetween.length;
+  }
+  return 0;
 }
 
 /**
@@ -71,13 +85,22 @@ export function calculateBalances(
       directPaidMap.set(exp.paidBy, currentPaid + exp.amount);
     }
 
-    const splitCount = exp.splitBetween.length;
-    if (splitCount > 0) {
-      const perPersonShare = exp.amount / splitCount;
-      exp.splitBetween.forEach((memberId) => {
-        const currentShare = totalShareMap.get(memberId) || 0;
-        totalShareMap.set(memberId, currentShare + perPersonShare);
+    if (exp.splitAmounts && Object.keys(exp.splitAmounts).length > 0) {
+      Object.entries(exp.splitAmounts).forEach(([memberId, shareAmt]) => {
+        const numericShare = Number(shareAmt) || 0;
+        if (numericShare > 0) {
+          totalShareMap.set(memberId, (totalShareMap.get(memberId) || 0) + numericShare);
+        }
       });
+    } else {
+      const splitCount = exp.splitBetween.length;
+      if (splitCount > 0) {
+        const perPersonShare = exp.amount / splitCount;
+        exp.splitBetween.forEach((memberId) => {
+          const currentShare = totalShareMap.get(memberId) || 0;
+          totalShareMap.set(memberId, currentShare + perPersonShare);
+        });
+      }
     }
   });
 
@@ -214,6 +237,7 @@ function simplifyDebts(
         toMemberId: creditor.id,
         toMemberName: toM?.name || 'Unknown',
         toUsername: toM?.username || '',
+        toUpiId: toM?.upiId || null,
         amount: transferAmount,
       });
     }
@@ -254,7 +278,7 @@ export function calculateAnalytics(
   const dailyMap = new Map<string, number>();
 
   expenses.forEach((exp) => {
-    const cat = exp.category || 'General';
+    const cat = normalizeCategory(exp.category);
     categoryMap.set(cat, (categoryMap.get(cat) || 0) + exp.amount);
 
     if (exp.paymentMode === 'cash') {

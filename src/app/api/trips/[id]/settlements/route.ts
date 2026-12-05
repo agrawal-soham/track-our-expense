@@ -8,7 +8,16 @@ export async function POST(
   try {
     const { id } = await params;
     const body = await req.json();
-    const { fromUser, toUser, amount, paymentMode = 'online', notes, initiatedBy } = body;
+    const {
+      fromUser,
+      toUser,
+      amount,
+      paymentMode = 'online',
+      notes,
+      initiatedBy,
+      status,
+      autoApprove = false,
+    } = body;
 
     const numAmount = parseFloat(amount);
     if (!fromUser || !toUser) {
@@ -20,9 +29,30 @@ export async function POST(
     if (isNaN(numAmount) || numAmount <= 0) {
       return NextResponse.json({ error: 'Valid amount is required' }, { status: 400 });
     }
+    if (initiatedBy && initiatedBy !== fromUser && initiatedBy !== toUser) {
+      return NextResponse.json(
+        { error: 'Only the sender or recipient can record a settlement.' },
+        { status: 403 }
+      );
+    }
 
-    // If the recipient themselves is recording a received payment, mark it approved immediately
-    const isRecipientRecording = Boolean(initiatedBy && initiatedBy === toUser);
+    // Integrity rules:
+    // - Only the owed recipient (toUser) can directly confirm & log as 'approved' (autoApprove=true)
+    //   OR send a payment request ('requested').
+    // - The payer (fromUser) ALWAYS creates 'pending' so the recipient must confirm receipt.
+    let resolvedStatus: 'requested' | 'pending' | 'approved' = 'pending';
+    let resolvedBy: string | undefined = undefined;
+
+    if (initiatedBy && initiatedBy === toUser) {
+      if (autoApprove || status === 'approved') {
+        resolvedStatus = 'approved';
+        resolvedBy = toUser;
+      } else {
+        resolvedStatus = 'requested';
+      }
+    } else {
+      resolvedStatus = 'pending';
+    }
 
     const saved = await supabaseDb.recordSettlement({
       tripId: id,
@@ -31,13 +61,19 @@ export async function POST(
       amount: Math.round(numAmount * 100) / 100,
       paymentMode: paymentMode === 'cash' ? 'cash' : 'online',
       notes: notes?.trim() || '',
-      autoApprove: isRecipientRecording,
-      resolvedBy: isRecipientRecording ? initiatedBy : undefined,
+      status: resolvedStatus,
+      resolvedBy,
     });
 
     return NextResponse.json({ settlement: saved }, { status: 201 });
   } catch (err: any) {
     console.error('Error recording settlement:', err);
+    if (err.message?.includes('settlements_status_check')) {
+      return NextResponse.json(
+        { error: 'Please run the settlements_status_check SQL update in Supabase to enable payment requests.' },
+        { status: 500 }
+      );
+    }
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
