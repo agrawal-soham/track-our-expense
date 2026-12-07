@@ -135,19 +135,69 @@ function MainApp() {
     setQuickSettleDraft(null);
   }, []);
 
+  const migratedPersonalKeysRef = useRef<Set<string>>(new Set());
+
   const fetchPersonalExpenses = useCallback(async (tripId: string, userId: string) => {
+    const localKey = `personal_spends_${tripId}_${userId}`;
+    const readLocal = (): PersonalExpense[] => {
+      const raw = localStorage.getItem(localKey);
+      return raw ? JSON.parse(raw) : [];
+    };
     try {
       const res = await fetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
       const data = await res.json();
       if (data.tableMissing) {
-        const raw = localStorage.getItem(`personal_spends_${tripId}_${userId}`);
-        setPersonalExpenses(raw ? JSON.parse(raw) : []);
-      } else {
-        setPersonalExpenses(data.personalExpenses || []);
+        setPersonalExpenses(readLocal());
+        return;
       }
+
+      // One-time migration: move browser-saved personal spends into Supabase
+      // so they sync across devices. Runs once per trip+user per session.
+      const localItems = readLocal();
+      if (localItems.length > 0 && !migratedPersonalKeysRef.current.has(localKey)) {
+        migratedPersonalKeysRef.current.add(localKey);
+        const failed: PersonalExpense[] = [];
+        for (const item of localItems) {
+          try {
+            const postRes = await fetch(`/api/trips/${tripId}/personal-expenses`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                title: item.title,
+                amount: item.amount,
+                paymentMode: item.paymentMode,
+                category: item.category,
+                notes: item.notes,
+                date: item.date,
+                userId,
+              }),
+            });
+            const postData = await postRes.json().catch(() => ({}));
+            if (!postRes.ok || postData.tableMissing) {
+              failed.push(item);
+            }
+          } catch {
+            failed.push(item);
+          }
+        }
+        if (failed.length === 0) {
+          localStorage.removeItem(localKey);
+          const refresh = await fetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
+          const refreshData = await refresh.json();
+          setPersonalExpenses(refreshData.personalExpenses || []);
+          return;
+        }
+        // Keep whatever failed in localStorage and show it alongside the
+        // cloud copy; the next load will retry the upload.
+        localStorage.setItem(localKey, JSON.stringify(failed));
+        migratedPersonalKeysRef.current.delete(localKey);
+        setPersonalExpenses([...(data.personalExpenses || []), ...failed]);
+        return;
+      }
+
+      setPersonalExpenses(data.personalExpenses || []);
     } catch {
-      const raw = localStorage.getItem(`personal_spends_${tripId}_${userId}`);
-      setPersonalExpenses(raw ? JSON.parse(raw) : []);
+      setPersonalExpenses(readLocal());
     }
   }, []);
 
