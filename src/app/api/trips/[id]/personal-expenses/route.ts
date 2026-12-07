@@ -33,6 +33,7 @@ export async function POST(
     const { id } = await params;
     const body = await req.json();
     const {
+      id: clientId,
       userId,
       title,
       amount,
@@ -43,6 +44,13 @@ export async function POST(
     } = body;
 
     const numAmount = parseFloat(amount);
+    // Optional client-supplied UUID, used by the localStorage->cloud migration
+    // as an idempotency key. Must be a UUID when present.
+    if (clientId !== undefined && clientId !== null) {
+      if (typeof clientId !== 'string' || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(clientId)) {
+        return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
+      }
+    }
     if (!userId) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
     }
@@ -54,6 +62,7 @@ export async function POST(
     }
 
     const result = await supabaseDb.addPersonalExpense({
+      id: clientId,
       tripId: id,
       userId,
       title: title.trim(),
@@ -66,6 +75,11 @@ export async function POST(
 
     if (result.tableMissing) {
       return NextResponse.json({ tableMissing: true }, { status: 201 });
+    }
+
+    if (result.duplicate) {
+      // Idempotency: this migration entry was already uploaded.
+      return NextResponse.json({ duplicate: true }, { status: 200 });
     }
 
     return NextResponse.json({ personalExpense: result.item }, { status: 201 });

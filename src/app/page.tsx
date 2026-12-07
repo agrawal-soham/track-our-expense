@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Trip, Expense, Member, Concern, Settlement, TripAnalytics, PoolSummary, PersonalExpense, SimplifiedDebt } from '@/types';
+import { migrateLocalPersonalExpenses } from '@/lib/personalExpensesMigration';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import AuthScreen from '@/components/AuthScreen';
 import Navbar from '@/components/Navbar';
@@ -153,35 +154,17 @@ function MainApp() {
 
       // One-time migration: move browser-saved personal spends into Supabase
       // so they sync across devices. Runs once per trip+user per session.
-      const localItems = readLocal();
-      if (localItems.length > 0 && !migratedPersonalKeysRef.current.has(localKey)) {
+      // Idempotent and clears the local copy only after cloud confirmation
+      // (see src/lib/personalExpensesMigration.ts).
+      if (readLocal().length > 0 && !migratedPersonalKeysRef.current.has(localKey)) {
         migratedPersonalKeysRef.current.add(localKey);
-        const failed: PersonalExpense[] = [];
-        for (const item of localItems) {
-          try {
-            const postRes = await fetch(`/api/trips/${tripId}/personal-expenses`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                title: item.title,
-                amount: item.amount,
-                paymentMode: item.paymentMode,
-                category: item.category,
-                notes: item.notes,
-                date: item.date,
-                userId,
-              }),
-            });
-            const postData = await postRes.json().catch(() => ({}));
-            if (!postRes.ok || postData.tableMissing) {
-              failed.push(item);
-            }
-          } catch {
-            failed.push(item);
-          }
-        }
+        const { failed } = await migrateLocalPersonalExpenses(tripId, userId, {
+          fetchFn: fetch,
+          getLocal: readLocal,
+          setLocal: (items) => localStorage.setItem(localKey, JSON.stringify(items)),
+          clearLocal: () => localStorage.removeItem(localKey),
+        });
         if (failed.length === 0) {
-          localStorage.removeItem(localKey);
           const refresh = await fetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
           const refreshData = await refresh.json();
           setPersonalExpenses(refreshData.personalExpenses || []);
@@ -189,7 +172,6 @@ function MainApp() {
         }
         // Keep whatever failed in localStorage and show it alongside the
         // cloud copy; the next load will retry the upload.
-        localStorage.setItem(localKey, JSON.stringify(failed));
         migratedPersonalKeysRef.current.delete(localKey);
         setPersonalExpenses([...(data.personalExpenses || []), ...failed]);
         return;

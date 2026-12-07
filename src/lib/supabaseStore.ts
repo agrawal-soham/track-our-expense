@@ -828,6 +828,7 @@ export const supabaseDb = {
   },
 
   async addPersonalExpense(data: {
+    id?: string;
     tripId: string;
     userId: string;
     title: string;
@@ -836,10 +837,11 @@ export const supabaseDb = {
     category: string;
     notes?: string;
     date: string;
-  }): Promise<{ item?: PersonalExpense; tableMissing?: boolean }> {
+  }): Promise<{ item?: PersonalExpense; tableMissing?: boolean; duplicate?: boolean }> {
     const { data: row, error } = await supabase
       .from('personal_expenses')
       .insert({
+        ...(data.id ? { id: data.id } : {}),
         trip_id: data.tripId,
         user_id: data.userId,
         title: data.title.trim(),
@@ -855,6 +857,10 @@ export const supabaseDb = {
     if (error) {
       if (error.code === 'PGRST205' || error.message?.includes('personal_expenses')) {
         return { tableMissing: true };
+      }
+      if (error.code === '23505') {
+        // Primary-key conflict: this exact migration entry already exists.
+        return { duplicate: true };
       }
       throw error;
     }
