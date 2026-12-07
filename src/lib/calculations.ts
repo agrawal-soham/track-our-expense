@@ -183,8 +183,8 @@ export function calculateBalances(
     };
   });
 
-  // Debt Simplification Algorithm (Greedy matching)
-  const debts = simplifyDebts(memberBalances, memberMap);
+  // Pairwise debts: who owes whom, netted per pair of members
+  const debts = calculatePairwiseDebts(expenses, settlements, pools, memberMap);
 
   return {
     memberBalances,
@@ -195,64 +195,151 @@ export function calculateBalances(
 }
 
 /**
- * Simplifies multi-party balances into minimal direct payments
+ * Pairwise debts: totals up who owes whom per expense, then nets each pair of
+ * members. If A owes B ₹50 from one expense and B owes A ₹100 from another,
+ * the pair settles as B owes A ₹50. Approved settlements reduce the pair they
+ * were paid against. Pool-funded expenses credit contributors in proportion to
+ * their deposits: the holder covers any overspend beyond deposits and owes
+ * back any unspent cash. Every member's pairwise total matches their net
+ * balance (up to rounding).
  */
-function simplifyDebts(
-  balances: MemberBalance[],
+function calculatePairwiseDebts(
+  expenses: Expense[],
+  settlements: Settlement[],
+  pools: Pool[],
   memberMap: Map<string, Member>
 ): SimplifiedDebt[] {
-  const debtors: { id: string; amount: number }[] = [];
-  const creditors: { id: string; amount: number }[] = [];
+  // gross[debtorId][creditorId] = amount owed before netting both directions
+  const gross = new Map<string, Map<string, number>>();
 
-  balances.forEach((b) => {
-    if (b.netBalance < -0.01) {
-      debtors.push({ id: b.memberId, amount: Math.abs(b.netBalance) });
-    } else if (b.netBalance > 0.01) {
-      creditors.push({ id: b.memberId, amount: b.netBalance });
+  const addDebt = (fromId: string, toId: string, amount: number) => {
+    if (fromId === toId || amount <= 0) return;
+    let inner = gross.get(fromId);
+    if (!inner) {
+      inner = new Map<string, number>();
+      gross.set(fromId, inner);
+    }
+    inner.set(toId, (inner.get(toId) || 0) + amount);
+  };
+
+  // Total spent from each pool
+  const poolSpent = new Map<string, number>();
+  expenses.forEach((exp) => {
+    if (exp.poolId && pools.some((p) => p.id === exp.poolId)) {
+      poolSpent.set(exp.poolId, (poolSpent.get(exp.poolId) || 0) + exp.amount);
     }
   });
 
+  // Deposits per contributor, and who each pool expense effectively credits:
+  // contributors in proportion to their deposits (up to what the pool holds),
+  // the holder for any spend beyond deposits, or the holder alone when the
+  // pool has no deposits.
+  const poolDeposits = new Map<string, Map<string, number>>();
+  const poolCreditPlan = new Map<string, { memberId: string; fraction: number }[]>();
+
+  pools.forEach((p) => {
+    const deposits = new Map<string, number>();
+    (p.contributions || []).forEach((c) => {
+      deposits.set(c.contributorId, (deposits.get(c.contributorId) || 0) + c.amount);
+    });
+    poolDeposits.set(p.id, deposits);
+
+    const totalDeposited = Array.from(deposits.values()).reduce((a, b) => a + b, 0);
+    const spent = poolSpent.get(p.id) || 0;
+    const plan: { memberId: string; fraction: number }[] = [];
+
+    if (totalDeposited > 0) {
+      const contributorCoverage = spent > 0 ? Math.min(1, totalDeposited / spent) : 0;
+      deposits.forEach((deposit, memberId) => {
+        plan.push({ memberId, fraction: contributorCoverage * (deposit / totalDeposited) });
+      });
+      if (spent > totalDeposited) {
+        plan.push({ memberId: p.holderId, fraction: (spent - totalDeposited) / spent });
+      }
+    } else {
+      plan.push({ memberId: p.holderId, fraction: 1 });
+    }
+
+    poolCreditPlan.set(p.id, plan);
+  });
+
+  // Each expense adds to the debt between each participant and its payer(s)
+  expenses.forEach((exp) => {
+    const shares: [string, number][] =
+      exp.splitAmounts && Object.keys(exp.splitAmounts).length > 0
+        ? Object.entries(exp.splitAmounts).map(
+            ([memberId, shareAmt]) => [memberId, Number(shareAmt) || 0] as [string, number]
+          )
+        : exp.splitBetween.map((memberId) => [
+            memberId,
+            exp.splitBetween.length > 0 ? exp.amount / exp.splitBetween.length : 0,
+          ]);
+
+    const creditPlan = exp.poolId ? poolCreditPlan.get(exp.poolId) : undefined;
+
+    shares.forEach(([memberId, share]) => {
+      if (share <= 0) return;
+      if (creditPlan) {
+        creditPlan.forEach(({ memberId: creditorId, fraction }) => {
+          addDebt(memberId, creditorId, share * fraction);
+        });
+      } else {
+        addDebt(memberId, exp.paidBy, share);
+      }
+    });
+  });
+
+  // Unspent pool cash is held by the holder but belongs to the contributors
+  pools.forEach((p) => {
+    const deposits = poolDeposits.get(p.id) || new Map<string, number>();
+    const totalDeposited = Array.from(deposits.values()).reduce((a, b) => a + b, 0);
+    const remaining = totalDeposited - (poolSpent.get(p.id) || 0);
+    if (totalDeposited > 0 && remaining > 0) {
+      deposits.forEach((deposit, memberId) => {
+        addDebt(p.holderId, memberId, (remaining * deposit) / totalDeposited);
+      });
+    }
+  });
+
+  // Approved settlements reduce the pair they were paid against
+  settlements
+    .filter((s) => s.status === 'approved')
+    .forEach((s) => {
+      addDebt(s.toUser, s.fromUser, s.amount);
+    });
+
+  // Net each unordered pair into a single direction
   const result: SimplifiedDebt[] = [];
+  const seenPairs = new Set<string>();
 
-  debtors.sort((a, b) => b.amount - a.amount);
-  creditors.sort((a, b) => b.amount - a.amount);
+  gross.forEach((inner, fromId) => {
+    inner.forEach((amount, toId) => {
+      const pairKey = [fromId, toId].sort().join('->');
+      if (seenPairs.has(pairKey)) return;
+      seenPairs.add(pairKey);
 
-  let dIdx = 0;
-  let cIdx = 0;
+      const net = round2(amount - (gross.get(toId)?.get(fromId) || 0));
+      if (Math.abs(net) <= 0.01) return;
 
-  while (dIdx < debtors.length && cIdx < creditors.length) {
-    const debtor = debtors[dIdx];
-    const creditor = creditors[cIdx];
-
-    const transferAmount = round2(Math.min(debtor.amount, creditor.amount));
-
-    if (transferAmount > 0.01) {
-      const fromM = memberMap.get(debtor.id);
-      const toM = memberMap.get(creditor.id);
+      const debtorId = net > 0 ? fromId : toId;
+      const creditorId = net > 0 ? toId : fromId;
+      const fromM = memberMap.get(debtorId);
+      const toM = memberMap.get(creditorId);
 
       result.push({
-        fromMemberId: debtor.id,
+        fromMemberId: debtorId,
         fromMemberName: fromM?.name || 'Unknown',
         fromUsername: fromM?.username || '',
-        toMemberId: creditor.id,
+        toMemberId: creditorId,
         toMemberName: toM?.name || 'Unknown',
         toUsername: toM?.username || '',
         toUpiId: toM?.upiId || null,
-        amount: transferAmount,
+        amount: Math.abs(net),
       });
-    }
+    });
+  });
 
-    debtor.amount = round2(debtor.amount - transferAmount);
-    creditor.amount = round2(creditor.amount - transferAmount);
-
-    if (debtor.amount <= 0.01) {
-      dIdx++;
-    }
-    if (creditor.amount <= 0.01) {
-      cIdx++;
-    }
-  }
-
+  result.sort((a, b) => b.amount - a.amount);
   return result;
 }
 

@@ -76,7 +76,7 @@ export default function AuthScreen() {
           </div>
           <h1 className="text-3xl font-black text-white tracking-tight">TrackOurExpense</h1>
           <p className="text-sm text-slate-400 mt-1.5">
-            Group trip expense splitting, debt minimization &amp; peer-verified settlements
+            Group trip expense splitting, pairwise debts &amp; peer-verified settlements
           </p>
         </div>
 
