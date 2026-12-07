@@ -3,6 +3,16 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Trip, Expense, Member, Concern, Settlement, TripAnalytics, PoolSummary, PersonalExpense, SimplifiedDebt } from '@/types';
 import { migrateLocalPersonalExpenses } from '@/lib/personalExpensesMigration';
+import { supabase } from '@/lib/supabaseClient';
+
+// fetch that adds the signed-in user's access token; personal-expense APIs require it.
+async function authedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  const headers = new Headers(init.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return fetch(input, { ...init, headers });
+}
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import AuthScreen from '@/components/AuthScreen';
 import Navbar from '@/components/Navbar';
@@ -145,7 +155,12 @@ function MainApp() {
       return raw ? JSON.parse(raw) : [];
     };
     try {
-      const res = await fetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
+      const res = await authedFetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
+      if (!res.ok) {
+        // Not signed in / session expired / server error: keep showing local entries.
+        setPersonalExpenses(readLocal());
+        return;
+      }
       const data = await res.json();
       if (data.tableMissing) {
         setPersonalExpenses(readLocal());
@@ -159,13 +174,20 @@ function MainApp() {
       if (readLocal().length > 0 && !migratedPersonalKeysRef.current.has(localKey)) {
         migratedPersonalKeysRef.current.add(localKey);
         const { failed } = await migrateLocalPersonalExpenses(tripId, userId, {
-          fetchFn: fetch,
+          fetchFn: authedFetch as unknown as typeof fetch,
           getLocal: readLocal,
           setLocal: (items) => localStorage.setItem(localKey, JSON.stringify(items)),
           clearLocal: () => localStorage.removeItem(localKey),
+          backupLocal: (items) => {
+            // Keep a permanent copy (merged by id) in case anything goes wrong later.
+            const bKey = `personal_spends_backup_${tripId}_${userId}`;
+            const prev: PersonalExpense[] = JSON.parse(localStorage.getItem(bKey) || '[]');
+            const have = new Set(prev.map((p) => p.id));
+            localStorage.setItem(bKey, JSON.stringify([...prev, ...items.filter((i) => !have.has(i.id))]));
+          },
         });
         if (failed.length === 0) {
-          const refresh = await fetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
+          const refresh = await authedFetch(`/api/trips/${tripId}/personal-expenses?userId=${userId}`);
           const refreshData = await refresh.json();
           setPersonalExpenses(refreshData.personalExpenses || []);
           return;
@@ -548,7 +570,7 @@ function MainApp() {
     date: string;
   }) => {
     if (!activeTrip) return;
-    const res = await fetch(`/api/trips/${activeTrip.id}/personal-expenses`, {
+    const res = await authedFetch(`/api/trips/${activeTrip.id}/personal-expenses`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -594,7 +616,7 @@ function MainApp() {
       setPersonalExpenses(updated);
       return;
     }
-    const res = await fetch(
+    const res = await authedFetch(
       `/api/trips/${activeTrip.id}/personal-expenses/${expenseId}?userId=${profile.id}`,
       { method: 'DELETE' }
     );

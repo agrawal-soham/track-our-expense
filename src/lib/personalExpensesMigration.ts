@@ -18,6 +18,9 @@ export interface MigrationDeps {
   getLocal: () => PersonalExpense[];
   setLocal: (items: PersonalExpense[]) => void;
   clearLocal: () => void;
+  // Called with the full local list before anything is uploaded or cleared.
+  // Must persist a copy that is never auto-deleted (safety net).
+  backupLocal?: (items: PersonalExpense[]) => void;
 }
 
 // Deterministic UUID (v5-style, SHA-256 based) so retries and overlapping tabs
@@ -44,6 +47,14 @@ export async function migrateLocalPersonalExpenses(
   deps: MigrationDeps
 ): Promise<MigrationResult> {
   const localItems = deps.getLocal();
+  if (localItems.length > 0 && deps.backupLocal) {
+    try {
+      deps.backupLocal(localItems);
+    } catch {
+      // No backup possible (e.g. storage full): do not clear local data later.
+      return { failed: localItems, uploaded: 0, alreadyInCloud: 0 };
+    }
+  }
   const failed: PersonalExpense[] = [];
   let uploaded = 0;
   let alreadyInCloud = 0;
