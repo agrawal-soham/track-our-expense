@@ -15,6 +15,7 @@ import {
   Sparkles,
   Wallet,
   Pencil,
+  ChevronDown,
 } from 'lucide-react';
 
 interface TimelineTabProps {
@@ -44,6 +45,15 @@ export default function TimelineTab({
 }: TimelineTabProps) {
   const [filterCategory, setFilterCategory] = useState<string>('All');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+
+  const toggleExpanded = (id: string) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const memberMap = new Map<string, Member>();
   trip.members.forEach((m) => memberMap.set(m.id, m));
@@ -126,6 +136,7 @@ export default function TimelineTab({
 
             const myShare = Math.round(getMemberExpenseShare(expense, currentUser.id) * 100) / 100;
             const isMeInSplit = myShare > 0;
+            const isExpanded = expandedIds.has(expense.id);
 
             return (
               <div
@@ -133,8 +144,20 @@ export default function TimelineTab({
                 className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs hover:shadow-md transition overflow-hidden"
               >
                 <div className="p-4 sm:p-5">
-                  {/* Top Bar: Title, Amount, Mode */}
-                  <div className="flex items-start justify-between gap-3 mb-2.5">
+                  {/* Top Bar: Title, Amount, Mode (tap to expand) */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpanded(expense.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleExpanded(expense.id);
+                      }
+                    }}
+                    className="flex items-start justify-between gap-3 mb-2.5 cursor-pointer select-none"
+                  >
                     <div>
                       <div className="flex items-center gap-2 flex-wrap mb-1">
                         <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
@@ -169,14 +192,50 @@ export default function TimelineTab({
                       <div className="text-[11px] text-slate-500">
                         {isCustomSplit ? 'Custom split' : `${trip.currency}${perPerson}/person`}
                       </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-400 ml-auto mt-1 transition-transform ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
                     </div>
                   </div>
 
-                  {/* Remarks if any */}
-                  {expense.remarks && (
-                    <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 mb-3 border border-slate-100 italic">
-                      &quot;{expense.remarks}&quot;
-                    </p>
+                  {/* Expanded details: remark + every payee and their split */}
+                  {isExpanded && (
+                    <div className="mb-3 space-y-2.5">
+                      {expense.remarks && (
+                        <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100 italic">
+                          Remark: &quot;{expense.remarks}&quot;
+                        </p>
+                      )}
+                      <div className="rounded-xl border border-slate-100 bg-slate-50/60 divide-y divide-slate-100">
+                        <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                          Split between {expense.splitBetween.length}
+                        </div>
+                        {expense.splitBetween.map((mId) => {
+                          const m = memberMap.get(mId);
+                          const share = Math.round(getMemberExpenseShare(expense, mId) * 100) / 100;
+                          return (
+                            <div key={mId} className="flex items-center justify-between px-3 py-1.5 text-xs">
+                              <span className="flex items-center gap-2 text-slate-700">
+                                <span
+                                  className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[9px] font-bold"
+                                  style={{ backgroundColor: m?.color || '#64748b' }}
+                                >
+                                  {(m?.username || m?.name || '?').charAt(0).toUpperCase()}
+                                </span>
+                                <span className={mId === currentUser.id ? 'font-semibold text-blue-600' : 'font-mono'}>
+                                  {mId === currentUser.id ? 'You' : `@${m?.username || m?.name || 'member'}`}
+                                </span>
+                              </span>
+                              <span className="font-semibold text-slate-900">
+                                {trip.currency}{share.toLocaleString()}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
 
                   {/* Who paid & Split with */}
