@@ -44,6 +44,9 @@ If you want persistent multi-region cloud PostgreSQL:
 2. Go to the SQL Editor and paste the contents of `supabase-schema.sql`.
 3. Add your Supabase credentials in your Vercel project environment variables.
 
+### Personal expenses cloud sync
+Personal spends save to the Supabase `personal_expenses` table so they sync across devices. Each row is private to its owner: the API forwards the signed-in user's own access token and row-level security allows only `auth.uid() = user_id`. To enable it, paste `supabase-personal-expenses.sql` into the Supabase SQL Editor and run it once. Until then the app keeps personal spends in the browser; the first load after the table exists automatically moves them to the cloud.
+
 ---
 
 ## 📐 Backend Mathematics

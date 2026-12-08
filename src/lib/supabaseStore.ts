@@ -1,8 +1,15 @@
 import { supabase } from '@/lib/supabaseClient';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { Trip, Member, Expense, Concern, Settlement, Pool, PoolContribution, PersonalExpense } from '@/types';
 import { calculateAnalytics } from '@/lib/calculations';
 
 const COLORS = ['#3b82f6', '#10b981', '#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4', '#f97316', '#14b8a6', '#6366f1'];
+
+// Only a genuinely missing table counts. Matching on the table name in the message is wrong:
+// RLS violations and duplicate-key errors also mention "personal_expenses".
+function isTableMissing(error: { code?: string; message?: string }): boolean {
+  return error.code === 'PGRST205' || error.code === '42P01' || /could not find the table/i.test(error.message || '');
+}
 
 export const supabaseDb = {
   // Get all trips for a specific user
@@ -796,8 +803,8 @@ export const supabaseDb = {
   },
 
   // Private Personal Expenses (scoped strictly to tripId + userId)
-  async getPersonalExpenses(tripId: string, userId: string): Promise<{ items: PersonalExpense[]; tableMissing?: boolean }> {
-    const { data, error } = await supabase
+  async getPersonalExpenses(db: SupabaseClient, tripId: string, userId: string): Promise<{ items: PersonalExpense[]; tableMissing?: boolean }> {
+    const { data, error } = await db
       .from('personal_expenses')
       .select('*')
       .eq('trip_id', tripId)
@@ -805,7 +812,7 @@ export const supabaseDb = {
       .order('date', { ascending: false });
 
     if (error) {
-      if (error.code === 'PGRST205' || error.message?.includes('personal_expenses')) {
+      if (isTableMissing(error)) {
         return { items: [], tableMissing: true };
       }
       throw error;
@@ -827,7 +834,8 @@ export const supabaseDb = {
     return { items };
   },
 
-  async addPersonalExpense(data: {
+  async addPersonalExpense(db: SupabaseClient, data: {
+    id?: string;
     tripId: string;
     userId: string;
     title: string;
@@ -836,10 +844,11 @@ export const supabaseDb = {
     category: string;
     notes?: string;
     date: string;
-  }): Promise<{ item?: PersonalExpense; tableMissing?: boolean }> {
-    const { data: row, error } = await supabase
+  }): Promise<{ item?: PersonalExpense; tableMissing?: boolean; duplicate?: boolean }> {
+    const { data: row, error } = await db
       .from('personal_expenses')
       .insert({
+        ...(data.id ? { id: data.id } : {}),
         trip_id: data.tripId,
         user_id: data.userId,
         title: data.title.trim(),
@@ -853,8 +862,12 @@ export const supabaseDb = {
       .single();
 
     if (error) {
-      if (error.code === 'PGRST205' || error.message?.includes('personal_expenses')) {
+      if (isTableMissing(error)) {
         return { tableMissing: true };
+      }
+      if (error.code === '23505') {
+        // Primary-key conflict: this exact migration entry already exists.
+        return { duplicate: true };
       }
       throw error;
     }
@@ -875,8 +888,8 @@ export const supabaseDb = {
     };
   },
 
-  async deletePersonalExpense(tripId: string, expenseId: string, userId: string): Promise<boolean> {
-    const { error } = await supabase
+  async deletePersonalExpense(db: SupabaseClient, tripId: string, expenseId: string, userId: string): Promise<boolean> {
+    const { error } = await db
       .from('personal_expenses')
       .delete()
       .eq('id', expenseId)
