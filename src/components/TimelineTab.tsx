@@ -45,15 +45,10 @@ export default function TimelineTab({
 }: TimelineTabProps) {
   const [filterCategory, setFilterCategory] = useState<string>('All');
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const toggleExpanded = (id: string) =>
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    setExpandedId((prev) => (prev === id ? null : id));
 
   const memberMap = new Map<string, Member>();
   trip.members.forEach((m) => memberMap.set(m.id, m));
@@ -136,7 +131,7 @@ export default function TimelineTab({
 
             const myShare = Math.round(getMemberExpenseShare(expense, currentUser.id) * 100) / 100;
             const isMeInSplit = myShare > 0;
-            const isExpanded = expandedIds.has(expense.id);
+            const isExpanded = expandedId === expense.id;
 
             return (
               <div
