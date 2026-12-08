@@ -101,7 +101,7 @@ export default function BalancesTab({
         </div>
       )}
 
-      {/* Suggested Settlements (Smart Debt Minimization) */}
+      {/* Direct Payments (pairwise debts between members) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
         <div className="flex items-center justify-between gap-2 mb-4">
           <div className="flex items-center gap-2">
@@ -111,7 +111,7 @@ export default function BalancesTab({
             <div>
               <h3 className="font-bold text-slate-900 text-base">Direct Payments Needed</h3>
               <p className="text-xs text-slate-500">
-                Minimizes transactions to eliminate circular IOUs
+                Who owes whom, based on the expenses you actually shared
               </p>
             </div>
           </div>

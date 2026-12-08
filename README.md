@@ -1,6 +1,6 @@
 # 🧳 TrackOurExpense — Smart Group Trip Expense Splitter
 
-> A modern, mobile-friendly web app to track, split, and settle group trip expenses with real-time math, timeline feeds, debt minimization, and peer-approval settlements.
+> A modern, mobile-friendly web app to track, split, and settle group trip expenses with real-time math, timeline feeds, pairwise debts, and peer-approval settlements.
 
 ---
 
@@ -10,7 +10,7 @@
 - **⚡ Rapid Expense Logging (<15s)**: Add spends with title, amount, category, payer, custom split participants, payment mode (**Online / UPI** vs. **Cash**), and remarks.
 - **📋 Timeline View**: Chronological cards showing who paid, who was included, per-person share, and payment tags.
 - **🚩 Raise Concern System**: Any member can flag an entry with a concern message if something looks odd (e.g. incorrect bill or exclusion from an activity) without destroying data. Concerns can be resolved transparently.
-- **⚖️ Balances & AI Debt Minimization**: Automatically calculates net balances and runs a greedy debt minimization algorithm so the group settles with the absolute minimum number of payments (eliminating circular transfers like A→B, B→C, C→A).
+- **⚖️ Balances & Pairwise Debts**: Automatically calculates net balances and shows exactly who owes whom. Every expense adds to the running balance between the two people involved, netted per pair (if you owe Jaatu ₹50 and he owes you ₹100, the app shows he owes you ₹50), so everyone pays the people they actually shared expenses with.
 - **💸 Peer-Approved Settlements**: When someone pays another person, they log it as a settlement. The recipient receives a pending approval notification. Once confirmed, balances update automatically!
 - **📊 Real-time Analytics**: Total trip budget spent, average cost per person, spending by category (food, stay, travel, sightseeing), and cash vs. online distribution.
 - **👤 Zero-Friction Profile Switching**: Switch profiles or onboard new friends on the fly without complex OAuth hurdles.
