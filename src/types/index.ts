@@ -141,6 +141,11 @@ export interface MemberBalance {
   netBalance: number;
 }
 
+export interface DebtExpenseDetail {
+  title: string;
+  amount: number;
+}
+
 export interface SimplifiedDebt {
   fromMemberId: string;
   fromMemberName: string;
@@ -150,6 +155,13 @@ export interface SimplifiedDebt {
   toUsername: string;
   toUpiId?: string | null;
   amount: number;
+  // Expenses (and pool leftovers) that make up what the debtor owes the
+  // creditor, before offsetting anything going the other way.
+  expenseDetails?: DebtExpenseDetail[];
+  // Total going the other way (reverse expenses + settlements) that was
+  // netted against the expenseDetails to reach `amount`. 0 when nothing
+  // was offset.
+  offsetAmount?: number;
 }
 
 export interface TripAnalytics {
