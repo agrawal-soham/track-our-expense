@@ -4,6 +4,7 @@ import {
   Settlement,
   MemberBalance,
   SimplifiedDebt,
+  DebtExpenseDetail,
   TripAnalytics,
   Pool,
   PoolSummary,
@@ -212,7 +213,11 @@ function calculatePairwiseDebts(
   // gross[debtorId][creditorId] = amount owed before netting both directions
   const gross = new Map<string, Map<string, number>>();
 
-  const addDebt = (fromId: string, toId: string, amount: number) => {
+  // details[debtorId][creditorId] = what makes up that direction of the debt
+  // (expense shares, pool leftovers, settlement payments)
+  const details = new Map<string, Map<string, DebtExpenseDetail[]>>();
+
+  const addDebt = (fromId: string, toId: string, amount: number, title?: string) => {
     if (fromId === toId || amount <= 0) return;
     let inner = gross.get(fromId);
     if (!inner) {
@@ -220,6 +225,17 @@ function calculatePairwiseDebts(
       gross.set(fromId, inner);
     }
     inner.set(toId, (inner.get(toId) || 0) + amount);
+
+    if (title) {
+      let innerDetails = details.get(fromId);
+      if (!innerDetails) {
+        innerDetails = new Map<string, DebtExpenseDetail[]>();
+        details.set(fromId, innerDetails);
+      }
+      const list = innerDetails.get(toId) || [];
+      list.push({ title, amount: round2(amount) });
+      innerDetails.set(toId, list);
+    }
   };
 
   // Total spent from each pool
@@ -281,10 +297,10 @@ function calculatePairwiseDebts(
       if (share <= 0) return;
       if (creditPlan) {
         creditPlan.forEach(({ memberId: creditorId, fraction }) => {
-          addDebt(memberId, creditorId, share * fraction);
+          addDebt(memberId, creditorId, share * fraction, exp.title);
         });
       } else {
-        addDebt(memberId, exp.paidBy, share);
+        addDebt(memberId, exp.paidBy, share, exp.title);
       }
     });
   });
@@ -296,7 +312,12 @@ function calculatePairwiseDebts(
     const remaining = totalDeposited - (poolSpent.get(p.id) || 0);
     if (totalDeposited > 0 && remaining > 0) {
       deposits.forEach((deposit, memberId) => {
-        addDebt(p.holderId, memberId, (remaining * deposit) / totalDeposited);
+        addDebt(
+          p.holderId,
+          memberId,
+          (remaining * deposit) / totalDeposited,
+          `Unspent cash in pool "${p.name}"`
+        );
       });
     }
   });
@@ -305,7 +326,7 @@ function calculatePairwiseDebts(
   settlements
     .filter((s) => s.status === 'approved')
     .forEach((s) => {
-      addDebt(s.toUser, s.fromUser, s.amount);
+      addDebt(s.toUser, s.fromUser, s.amount, 'Settlement payment');
     });
 
   // Net each unordered pair into a single direction
@@ -335,6 +356,8 @@ function calculatePairwiseDebts(
         toUsername: toM?.username || '',
         toUpiId: toM?.upiId || null,
         amount: Math.abs(net),
+        expenseDetails: details.get(debtorId)?.get(creditorId) || [],
+        offsetAmount: round2(gross.get(creditorId)?.get(debtorId) || 0),
       });
     });
   });

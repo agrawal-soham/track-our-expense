@@ -15,6 +15,7 @@ import {
   Smartphone,
   Send,
   ShieldCheck,
+  ChevronDown,
 } from 'lucide-react';
 
 interface BalancesTabProps {
@@ -48,6 +49,7 @@ export default function BalancesTab({
 }: BalancesTabProps) {
   const [confirmDebtKey, setConfirmDebtKey] = useState<string | null>(null);
   const [busyDebtKey, setBusyDebtKey] = useState<string | null>(null);
+  const [expandedDebtKey, setExpandedDebtKey] = useState<string | null>(null);
   // Find current logged-in user's balance
   const myBalance = memberBalances.find((b) => b.memberId === currentUser.id);
 
@@ -111,7 +113,8 @@ export default function BalancesTab({
             <div>
               <h3 className="font-bold text-slate-900 text-base">Direct Payments Needed</h3>
               <p className="text-xs text-slate-500">
-                Who owes whom, based on the expenses you actually shared
+                Who owes whom, based on the expenses you actually shared. Tap a transfer to see
+                the expenses behind it.
               </p>
             </div>
           </div>
@@ -134,41 +137,84 @@ export default function BalancesTab({
               const isRecipientMe = currentUser.id === debt.toMemberId;
               const isInvolved = isSenderMe || isRecipientMe;
 
-              return (
-                <div
-                  key={idx}
-                  className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-slate-900 text-sm">
-                      {isSenderMe ? (
-                        <span className="text-blue-600">You</span>
-                      ) : (
-                        <span className="font-mono">@{debt.fromUsername || debt.fromMemberName}</span>
-                      )}
-                    </span>
+              const debtKey = `${debt.fromMemberId}->${debt.toMemberId}`;
+              const isExpanded = expandedDebtKey === debtKey;
 
-                    <div className="flex items-center gap-1 text-slate-400">
-                      <span className="text-[11px] font-medium text-slate-500">pays</span>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+              return (
+                <div key={idx} className="py-3.5 first:pt-1 last:pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedDebtKey(isExpanded ? null : debtKey)}
+                    aria-expanded={isExpanded}
+                    className="w-full flex items-center justify-between gap-3 text-left cursor-pointer rounded-lg"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-slate-900 text-sm">
+                        {isSenderMe ? (
+                          <span className="text-blue-600">You</span>
+                        ) : (
+                          <span className="font-mono">@{debt.fromUsername || debt.fromMemberName}</span>
+                        )}
+                      </span>
+
+                      <div className="flex items-center gap-1 text-slate-400">
+                        <span className="text-[11px] font-medium text-slate-500">pays</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      </div>
+
+                      <span className="font-bold text-slate-900 text-sm">
+                        {isRecipientMe ? (
+                          <span className="text-blue-600">You</span>
+                        ) : (
+                          <span className="font-mono">@{debt.toUsername || debt.toMemberName}</span>
+                        )}
+                      </span>
                     </div>
 
-                    <span className="font-bold text-slate-900 text-sm">
-                      {isRecipientMe ? (
-                        <span className="text-blue-600">You</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-extrabold text-base text-slate-900">
+                        {trip.currency}{debt.amount.toLocaleString()}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-400 transition-transform ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="mt-2 rounded-xl bg-slate-50 border border-slate-100 p-3 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                        Expenses behind this
+                      </div>
+                      {debt.expenseDetails && debt.expenseDetails.length > 0 ? (
+                        debt.expenseDetails.map((detail, detailIdx) => (
+                          <div
+                            key={detailIdx}
+                            className="flex items-center justify-between gap-3 text-xs"
+                          >
+                            <span className="text-slate-600 font-medium">{detail.title}</span>
+                            <span className="font-semibold text-slate-900 whitespace-nowrap">
+                              {trip.currency}{detail.amount.toLocaleString()}
+                            </span>
+                          </div>
+                        ))
                       ) : (
-                        <span className="font-mono">@{debt.toUsername || debt.toMemberName}</span>
+                        <p className="text-xs text-slate-400">No expense details available.</p>
                       )}
-                    </span>
-                  </div>
+                      {!!debt.offsetAmount && debt.offsetAmount > 0.01 && (
+                        <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-200/70">
+                          After {trip.currency}{debt.offsetAmount.toLocaleString()} already offset
+                          from expenses or payments going the other way.
+                        </p>
+                      )}
+                    </div>
+                  )}
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between sm:justify-end gap-2.5">
-                    <span className="font-extrabold text-base text-slate-900">
-                      {trip.currency}{debt.amount.toLocaleString()}
-                    </span>
-
-                    {isInvolved && (() => {
-                      const debtKey = `${debt.fromMemberId}->${debt.toMemberId}`;
+                  {isInvolved && (
+                  <div className="mt-2.5 flex flex-col sm:flex-row sm:items-center justify-end gap-2.5">
+                    {(() => {
                       const isConfirming = confirmDebtKey === debtKey;
                       const isBusy = busyDebtKey === debtKey;
 
@@ -277,6 +323,7 @@ export default function BalancesTab({
                       );
                     })()}
                   </div>
+                  )}
                 </div>
               );
             })}
